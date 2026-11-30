@@ -351,6 +351,7 @@ const demoSwims: { key: string; swim: ScheduledSwim; swimmer?: Meet["swimmers"][
       eventName: "100m Brust weiblich (Finale)",
       round: "FIN",
       ifQualified: true,
+      qualificationEstimate: { lanes: 8, minRank: 1, cutoffRank: 8, seedRank: 3, cutoffTime: 7045 },
       date: "2026-11-13",
       time: "17:05",
       timeApproximate: true,

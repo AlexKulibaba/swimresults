@@ -9,6 +9,8 @@ export interface MeetLibrary {
   open(bytes: Uint8Array): Promise<OpenMeetResult>;
   /** The meet kept from an earlier visit, or null if there is none or it can't be read. */
   restore(): Promise<Meet | null>;
+  /** Raw bytes of the stored meet, if any (used to detect live-updatable sources). */
+  restoreBytes(): Promise<Uint8Array | null>;
   remove(): Promise<void>;
 }
 
@@ -26,6 +28,15 @@ export function createMeetLibrary(storage: DeviceStorage): MeetLibrary {
         if (!(bytes instanceof Uint8Array)) return null;
         const result = openMeet(bytes);
         return result.ok ? result.meet : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async restoreBytes() {
+      try {
+        const bytes = await storage.get(MEET_FILE);
+        return bytes instanceof Uint8Array ? bytes : null;
       } catch {
         return null;
       }

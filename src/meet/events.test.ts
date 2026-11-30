@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { eventsBySession, openMeet, type Meet } from "./index";
+import { eventsBySession, liveMeetSnapshot, openMeet, searchEvents, type Meet } from "./index";
 import { lenexMeet } from "./testing/lenexFixture";
 
 function open(bytes: Uint8Array): Meet {
@@ -80,5 +80,31 @@ describe("eventsBySession", () => {
     const after = eventsBySession(meet, "2026-11-12T15:01")[1]?.events[0];
     expect(after?.state).toBe("finished");
     expect(after?.heats[0]?.state).toBe("finished");
+  });
+});
+
+describe("liveMeetSnapshot", () => {
+  test("returns the running event and heat during a session", () => {
+    const snap = liveMeetSnapshot(meet, "2026-11-12T09:12");
+    expect(snap.running?.event.number).toBe(2);
+    expect(snap.running?.heat.number).toBe(2);
+    expect(snap.next?.event.number).toBe(3);
+    expect(snap.previewEvents.map((p) => p.event.number)).toEqual([2, 3]);
+  });
+
+  test("falls back to next upcoming event between sessions", () => {
+    const snap = liveMeetSnapshot(meet, "2026-11-12T12:00");
+    expect(snap.running).toBeNull();
+    expect(snap.next?.event.number).toBe(3);
+    expect(snap.previewEvents.map((p) => p.event.number)).toEqual([3]);
+  });
+});
+
+describe("searchEvents", () => {
+  test("matches by WK number, distance, and stroke", () => {
+    expect(searchEvents(meet, "WK 2").map((e) => e.number)).toEqual([2]);
+    expect(searchEvents(meet, "100 freistil").map((e) => e.number)).toEqual([1, 3]);
+    expect(searchEvents(meet, "50m brust").map((e) => e.number)).toEqual([2]);
+    expect(searchEvents(meet, "   ")).toEqual([]);
   });
 });

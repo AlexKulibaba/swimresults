@@ -1,6 +1,15 @@
 import type { ScheduledSwim, Swimmer } from "../meet";
 import { EntryRankDisplay } from "./EntryRankDisplay";
-import { EMPTY_TIME, formatDay, formatEventName, formatSwimTime, roundLabel, statusCode, statusLabel } from "./format";
+import {
+  EMPTY_TIME,
+  formatDay,
+  formatDifference,
+  formatEventName,
+  formatSwimTime,
+  roundLabel,
+  statusCode,
+  statusLabel,
+} from "./format";
 import { PlacementDisplay, rankTier, shortGroupLabel } from "./PlacementDisplay";
 
 interface Props {
@@ -85,6 +94,10 @@ export function ResultCardRow({
     : swim.swimTime !== null
       ? formatSwimTime(swim.swimTime)
       : EMPTY_TIME;
+  const diff =
+    swim.status === null && swim.swimTime !== null && swim.entryTime !== null
+      ? swim.swimTime - swim.entryTime
+      : null;
   const extraPlaces = swim.places.length > 1 ? swim.places.slice(1) : [];
 
   return (
@@ -123,9 +136,6 @@ export function ResultCardRow({
           </span>
 
           <span className="swim-row__right mono">
-            <span className="swim-row__entry" title="Meldezeit">
-              {entryText}
-            </span>
             <span
               className={`swim-row__result${
                 swim.status
@@ -138,6 +148,18 @@ export function ResultCardRow({
             >
               {resultText}
             </span>
+            {diff !== null ? (
+              <span
+                className={`swim-row__diff ${diff < 0 ? "faster" : diff > 0 ? "slower" : ""}`}
+                title={`Meldezeit ${entryText}`}
+              >
+                {formatDifference(diff)}
+              </span>
+            ) : (
+              <span className="swim-row__entry" title="Meldezeit">
+                {entryText}
+              </span>
+            )}
           </span>
         </span>
       </button>

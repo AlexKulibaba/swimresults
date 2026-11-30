@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { searchClubs, searchSwimmers, type Meet } from "../meet";
+import { searchClubs, searchEvents, searchSwimmers, type Meet } from "../meet";
+import { formatEventName, roundLabel } from "./format";
 
 const maxHits = 30;
 
@@ -7,28 +8,46 @@ interface Props {
   meet: Meet;
   onOpenSwimmer: (swimmerId: string) => void;
   onOpenClub: (clubName: string) => void;
+  onOpenEvent: (eventId: string) => void;
 }
 
-/** One search over swimmers and clubs, shown in separate groups. */
-export function MeetSearch({ meet, onOpenSwimmer, onOpenClub }: Props) {
+/** Universal search over events (WKs), swimmers, and clubs. */
+export function MeetSearch({ meet, onOpenSwimmer, onOpenClub, onOpenEvent }: Props) {
   const [query, setQuery] = useState("");
+  const events = searchEvents(meet, query);
   const swimmers = searchSwimmers(meet, query);
   const clubs = searchClubs(meet, query);
 
   return (
     <section className="stack">
       <label className="search">
-        <span className="visually-hidden">Schwimmer oder Verein suchen</span>
+        <span className="visually-hidden">Schwimmer, Verein oder WK suchen</span>
         <input
           type="search"
-          placeholder="Schwimmer oder Verein suchen …"
+          placeholder="Schwimmer, Verein oder WK suchen …"
           autoComplete="off"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
       </label>
-      {query.trim() !== "" && swimmers.length === 0 && clubs.length === 0 && (
+      {query.trim() !== "" && events.length === 0 && swimmers.length === 0 && clubs.length === 0 && (
         <p className="muted">Nichts gefunden.</p>
+      )}
+      {events.length > 0 && (
+        <HitGroup title="Wettkämpfe" total={events.length}>
+          {events.slice(0, maxHits).map((event) => (
+            <li key={event.id}>
+              <button type="button" className="list__item" onClick={() => onOpenEvent(event.id)}>
+                <span className="list__title">
+                  <span className="mono">WK {event.number}</span> · {formatEventName(event.name)}
+                </span>
+                <span className="muted">
+                  {roundLabel(event.round)} · {event.heats.length} {event.heats.length === 1 ? "Lauf" : "Läufe"}
+                </span>
+              </button>
+            </li>
+          ))}
+        </HitGroup>
       )}
       {clubs.length > 0 && (
         <HitGroup title="Vereine" total={clubs.length}>

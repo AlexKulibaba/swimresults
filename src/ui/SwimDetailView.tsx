@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { swimDetail, type Meet, type MeetClock } from "../meet";
 import { EntryRankDisplay } from "./EntryRankDisplay";
 import { formatDifference, formatReactionTime, formatSwimTime, roundLabel, statusLabel } from "./format";
 import { PlacementDisplay } from "./PlacementDisplay";
+import { SplitGraph } from "./SplitGraph";
 
 interface Props {
   meet: Meet;
@@ -13,8 +15,10 @@ interface Props {
 }
 
 export function SwimDetailView({ meet, swimmerId, eventId, clock, onOpenSwimmer, onCompare }: Props) {
+  const [showGraph, setShowGraph] = useState(false);
   const detail = swimDetail(meet, swimmerId, eventId, clock);
   if (!detail) return <p className="muted">Dieser Start hat zur gewählten Zeit noch nicht stattgefunden.</p>;
+  const hasMultipleSplits = detail.splits.length >= 2;
 
   return (
     <section className="stack">
@@ -93,7 +97,22 @@ export function SwimDetailView({ meet, swimmerId, eventId, clock, onOpenSwimmer,
           <button type="button" onClick={onCompare}>
             Mit anderem Start vergleichen
           </button>
+          {hasMultipleSplits && (
+            <button type="button" aria-pressed={showGraph} onClick={() => setShowGraph((v) => !v)}>
+              {showGraph ? "Split-Grafik ausblenden" : "Split-Grafik"}
+            </button>
+          )}
         </div>
+      )}
+
+      {showGraph && hasMultipleSplits && (
+        <SplitGraph
+          key={`${swimmerId}:${eventId}`}
+          meet={meet}
+          clock={clock}
+          initialRefs={[{ swimmerId, eventId }]}
+          onClose={() => setShowGraph(false)}
+        />
       )}
 
       {detail.splits.length > 0 && (

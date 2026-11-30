@@ -8,6 +8,20 @@ export type MeetClock = string;
 /** Where a swim stands relative to the meet clock. */
 export type SwimPhase = "done" | "next" | "later";
 
+/** Entry-time-based qualification estimate for a possible final before its prelim has finished. */
+export interface FinalQualificationEstimate {
+  /** Number of lanes in this final (derived from lane count, defaulting to 8). */
+  lanes: number;
+  /** Lowest seed rank that advances to this final (e.g. 8 for A-Finale, 16 for B-Finale, 24 for C-Finale). */
+  cutoffRank: number;
+  /** Highest seed rank for this final tier (e.g. 1 for A-Finale, 9 for B-Finale, 17 for C-Finale). */
+  minRank: number;
+  /** Swimmer's overall seed rank in the prelim based on entry times (1-based); null if swimmer has no entry time. */
+  seedRank: number | null;
+  /** Approx. cutoff time (the entry time of the cutoffRank-th fastest seed in the prelim, hundredths of a second); null if no timed entries. */
+  cutoffTime: number | null;
+}
+
 export interface ScheduledSwim {
   /** With the swimmer, identifies the swim, e.g. to open its detail. */
   eventId: string;
@@ -19,6 +33,8 @@ export interface ScheduledSwim {
   round: Round;
   /** A final the swimmer may reach: listed until their prelim is over, without heat or lane. */
   ifQualified: boolean;
+  /** Estimated seed rank and cutoff time for a possible final before its prelim is over. */
+  qualificationEstimate?: FinalQualificationEstimate | null;
   /** ISO date of the session. */
   date: string;
   /** Scheduled start, "HH:MM"; null when the meet file has no time for it. */
@@ -79,7 +95,9 @@ export function scheduleOf(meet: Meet, swimmerId: string, clock: MeetClock): Ord
     swims.push(...scheduled(meet, event, record, clock));
 
     if (event.round === "PRE" && record.status === null && !eventIsOver(meet, event, clock)) {
-      for (const final of finalsOf(meet, event)) swims.push(...scheduled(meet, final, record, clock, { ifQualified: true }));
+      for (const final of finalsOf(meet, event)) {
+        swims.push(...scheduled(meet, final, record, clock, { ifQualified: true, prelimEvent: event }));
+      }
     }
   }
   swims.sort(byStartOrder);
@@ -89,13 +107,61 @@ export function scheduleOf(meet: Meet, swimmerId: string, clock: MeetClock): Ord
   return swims;
 }
 
+/** Returns the 0-based final tier (0 = A-Finale/single, 1 = B-Finale, 2 = C-Finale, 3 = D-Finale). */
+function finalTierIndex(eventName: string): number {
+  const match = eventName.match(/\b([A-D])-?Finale\b|\bFinale\s+([A-D])\b/i);
+  const letter = (match?.[1] ?? match?.[2])?.toUpperCase();
+  if (letter === "B") return 1;
+  if (letter === "C") return 2;
+  if (letter === "D") return 3;
+  return 0;
+}
+
+/** Estimates final cutoff time and swimmer's seed rank from the prelim's entry times (no future results leaked). */
+function qualificationEstimateOf(
+  meet: Meet,
+  prelimEvent: MeetEvent,
+  finalEvent: MeetEvent,
+  prelimRecord: SwimRecord,
+): FinalQualificationEstimate {
+  // Determine lanes per final heat: use max lane count from the final (or prelim) heats, default 8.
+  const finalLanes = meet.swims
+    .filter((s) => s.eventId === finalEvent.id && s.lane !== null)
+    .map((s) => s.lane!);
+  const prelimLanes = meet.swims
+    .filter((s) => s.eventId === prelimEvent.id && s.lane !== null)
+    .map((s) => s.lane!);
+  const maxLane = finalLanes.length > 0 ? Math.max(...finalLanes) : prelimLanes.length > 0 ? Math.max(...prelimLanes) : 8;
+  const lanes = maxLane >= 10 ? 10 : maxLane >= 6 ? Math.min(maxLane, 8) : 8;
+
+  const tier = finalTierIndex(finalEvent.name);
+  const minRank = tier * lanes + 1;
+  const cutoffRank = (tier + 1) * lanes;
+
+  // All non-withdrawn timed entries in the prelim, sorted fastest first.
+  const timedEntries = meet.swims
+    .filter((s) => s.eventId === prelimEvent.id && s.entryTime !== null && s.status !== "WDR")
+    .map((s) => s.entryTime!)
+    .sort((a, b) => a - b);
+
+  const seedRank =
+    prelimRecord.entryTime !== null
+      ? 1 + timedEntries.filter((t) => t < prelimRecord.entryTime!).length
+      : null;
+
+  const cutoffTime =
+    timedEntries.length >= cutoffRank ? timedEntries[cutoffRank - 1]! : (timedEntries.at(-1) ?? null);
+
+  return { lanes, cutoffRank, minRank, seedRank, cutoffTime };
+}
+
 /** The scheduled swim for a record; for a possible final, the record is the prelim and heat and lane are open. */
 function scheduled(
   meet: Meet,
   event: MeetEvent,
   record: SwimRecord,
   clock: MeetClock,
-  { ifQualified = false } = {},
+  { ifQualified = false, prelimEvent }: { ifQualified?: boolean; prelimEvent?: MeetEvent } = {},
 ): OrderedSwim[] {
   const session = meet.sessions.find((candidate) => candidate.number === event.session);
   if (!session) return [];
@@ -104,6 +170,8 @@ function scheduled(
   const started = startOf(session.date, time) < clock;
   // Before the start only a withdrawal can be known; results and other statuses come with the swim.
   const status = ifQualified ? null : started || record.status === "WDR" ? record.status : null;
+  const qualificationEstimate =
+    ifQualified && prelimEvent ? qualificationEstimateOf(meet, prelimEvent, event, record) : null;
 
   return [
     {
@@ -116,6 +184,7 @@ function scheduled(
         eventName: event.name,
         round: event.round,
         ifQualified,
+        qualificationEstimate,
         date: session.date,
         time,
         timeApproximate: time !== null && !heat?.daytime,

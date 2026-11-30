@@ -3,6 +3,7 @@ import { sessionHeatStates, type HeatState } from "./events";
 import type { Meet, Place, Round, Swimmer, SwimRecord, SwimStatus } from "./model";
 import { awardsMedals, eventIsOver } from "./rounds";
 import type { MeetClock } from "./schedule";
+import { splitSegments, type SplitSegment } from "./swimDetail";
 
 export interface HeatLane {
   lane: number | null;
@@ -17,6 +18,8 @@ export interface HeatLane {
   reactionTime: number | null;
   differenceFromEntryTime: number | null;
   places: Place[];
+  /** Measured split segments (only when the heat is finished and intermediate splits were recorded). */
+  splits: SplitSegment[];
 }
 
 export interface EventHeat {
@@ -96,6 +99,10 @@ export function eventHeats(meet: Meet, eventId: string, clock: MeetClock): Event
             reactionTime: finished ? record.reactionTime : null,
             differenceFromEntryTime,
             places: finished && record.status === null && over ? record.places : [],
+            splits:
+              finished && record.status === null && swimTime !== null && record.splits.length > 0
+                ? splitSegments(record, event.distance, swimTime)
+                : [],
           },
         ];
       })

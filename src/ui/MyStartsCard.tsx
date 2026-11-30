@@ -28,6 +28,8 @@ interface Props {
 
 interface LeftBadge {
   value: string;
+  /** Optional denominator rendered smaller beside value (e.g. "/8", "/16") so large seeds never overflow. */
+  subValue?: string;
   unit: string;
   tone: "default" | "accent" | "gold" | "silver" | "bronze" | "top8" | "other" | "status" | "muted";
   /** True for completed/status swims rendered with the flush left placement cap. */
@@ -64,6 +66,17 @@ function leftBadgeOf(swim: ScheduledSwim, clock: MeetClock): LeftBadge {
   }
 
   if (swim.ifQualified) {
+    const est = swim.qualificationEstimate;
+    if (est?.seedRank !== null && est?.seedRank !== undefined) {
+      const inThisFinal = est.seedRank >= est.minRank && est.seedRank <= est.cutoffRank;
+      return {
+        value: String(est.seedRank),
+        subValue: `/${est.cutoffRank}`,
+        unit: "Seed",
+        tone: inThisFinal ? "accent" : "muted",
+        isCap: false,
+      };
+    }
     return { value: "?", unit: "Quali", tone: "muted", isCap: false };
   }
 
@@ -199,6 +212,9 @@ export function MyStartsCard({
                     completed && swim.swimTime !== null && swim.entryTime !== null
                       ? swim.swimTime - swim.entryTime
                       : null;
+                  const qualEst = swim.ifQualified ? swim.qualificationEstimate ?? null : null;
+                  const qualCutoffText =
+                    qualEst && qualEst.cutoffTime !== null ? `~${formatSwimTime(qualEst.cutoffTime)}` : null;
 
                   return (
                     <li
@@ -225,7 +241,12 @@ export function MyStartsCard({
                             </>
                           ) : (
                             <>
-                              <span className="flight-row__val num">{left.value}</span>
+                              <span
+                                className={`flight-row__val num${left.subValue ? " flight-row__val--fraction" : ""}`}
+                              >
+                                {left.value}
+                                {left.subValue && <span className="flight-row__denom">{left.subValue}</span>}
+                              </span>
                               <span className="flight-row__unit">{left.unit}</span>
                             </>
                           )}
@@ -277,6 +298,20 @@ export function MyStartsCard({
                                   </span>
                                 )}
                               </>
+                            ) : qualCutoffText ? (
+                              <>
+                                <span
+                                  className="flight-row__val-entry"
+                                  title={`Ca. Qualifikationszeit (Platz ${qualEst!.cutoffRank} nach Meldezeit)`}
+                                >
+                                  {qualCutoffText}
+                                </span>
+                                <span className="flight-row__sub-time">
+                                  {qualEst!.seedRank !== null
+                                    ? `Quali · Seed ${qualEst!.seedRank}/${qualEst!.cutoffRank}`
+                                    : `Quali (Top ${qualEst!.cutoffRank})`}
+                                </span>
+                              </>
                             ) : (
                               <>
                                 <span className="flight-row__val-entry" title="Meldezeit">
@@ -300,6 +335,22 @@ export function MyStartsCard({
                               <dt>Meldezeit</dt>
                               <dd className="mono">{entryText}</dd>
                             </div>
+                            {qualEst && (
+                              <>
+                                <div>
+                                  <dt>Seed (Vorlauf)</dt>
+                                  <dd className="num">
+                                    {qualEst.seedRank !== null ? `${qualEst.seedRank} / ${qualEst.cutoffRank}` : "–"}
+                                  </dd>
+                                </div>
+                                {qualCutoffText && (
+                                  <div>
+                                    <dt>Ca. Quali-Zeit</dt>
+                                    <dd className="mono">{qualCutoffText}</dd>
+                                  </div>
+                                )}
+                              </>
+                            )}
                             {!swim.ifQualified && (
                               <>
                                 <div>

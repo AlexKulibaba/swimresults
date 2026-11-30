@@ -27,7 +27,13 @@ const meet = open(
         <ATHLETES>
           <ATHLETE athleteid="1" firstname="Anna" lastname="Berg" birthdate="2008-05-01" gender="F" license="100">
             <ENTRIES><ENTRY eventid="1" entrytime="00:01:12.50" heatid="h1" lane="4" /></ENTRIES>
-            <RESULTS><RESULT eventid="1" swimtime="00:01:11.20" reactiontime="+62" heatid="h1" lane="4" /></RESULTS>
+            <RESULTS>
+              <RESULT eventid="1" swimtime="00:01:11.20" reactiontime="+62" heatid="h1" lane="4">
+                <SPLITS>
+                  <SPLIT distance="50" swimtime="00:00:33.50" />
+                </SPLITS>
+              </RESULT>
+            </RESULTS>
           </ATHLETE>
           <ATHLETE athleteid="2" firstname="Mia" lastname="Kohl" birthdate="2009-02-01" gender="F" license="200">
             <ENTRIES><ENTRY eventid="1" entrytime="00:01:14.00" heatid="h1" lane="3" /></ENTRIES>
@@ -54,10 +60,15 @@ describe("eventHeats & heatDetail", () => {
     expect(heat1.lanes[1]?.swimTime).toBe(7120);
     expect(heat1.lanes[1]?.differenceFromEntryTime).toBe(-130);
     expect(heat1.lanes[1]?.reactionTime).toBe(62);
+    expect(heat1.lanes[1]?.splits).toEqual([
+      { from: 0, to: 50, cumulative: 3350, segment: 3350 },
+      { from: 50, to: 100, cumulative: 7120, segment: 3770 },
+    ]);
 
-    // Heat 2 is running, not finished: result must not leak.
+    // Heat 2 is running, not finished: result and splits must not leak.
     const heat2 = view!.heats[1]!;
     expect(heat2.lanes[0]?.swimTime).toBeNull();
+    expect(heat2.lanes[0]?.splits).toEqual([]);
     expect(heat2.lanes[0]?.entryTime).toBe(6800);
   });
 

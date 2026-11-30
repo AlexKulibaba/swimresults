@@ -1,5 +1,6 @@
 import type { Heat, Meet, MeetEvent, Round, Session } from "./model";
 import type { MeetClock } from "./schedule";
+import { matchesEveryWord } from "./swimmers";
 
 export type HeatState = "finished" | "running" | "scheduled";
 export type EventState = "finished" | "running" | "scheduled";
@@ -27,6 +28,64 @@ export interface SessionEventSummary {
 export interface SessionEvents {
   session: Session;
   events: SessionEventSummary[];
+}
+
+export interface LiveMeetSnapshot {
+  /** Currently running event & heat, if any. */
+  running: {
+    session: Session;
+    event: SessionEventSummary;
+    heat: HeatProgressItem;
+  } | null;
+  /** Next upcoming scheduled event & first scheduled heat (if nothing is running, or up next). */
+  next: {
+    session: Session;
+    event: SessionEventSummary;
+    heat: HeatProgressItem | null;
+  } | null;
+  /** Up to 4 relevant events for cold-start preview (running + upcoming, or first session events). */
+  previewEvents: { session: Session; event: SessionEventSummary }[];
+}
+
+/** Finds what is currently running in the pool and what is coming up next at the given meet clock. */
+export function liveMeetSnapshot(meet: Meet, clock: MeetClock): LiveMeetSnapshot {
+  const sessions = eventsBySession(meet, clock);
+  let running: LiveMeetSnapshot["running"] = null;
+  let next: LiveMeetSnapshot["next"] = null;
+  const previewEvents: LiveMeetSnapshot["previewEvents"] = [];
+
+  for (const group of sessions) {
+    for (const event of group.events) {
+      if (!running && event.state === "running") {
+        const runningHeat = event.heats.find((h) => h.state === "running") ?? event.heats[0];
+        if (runningHeat) {
+          running = { session: group.session, event, heat: runningHeat };
+        }
+      }
+      if (!next && event.state === "scheduled") {
+        next = {
+          session: group.session,
+          event,
+          heat: event.heats.find((h) => h.state === "scheduled") ?? event.heats[0] ?? null,
+        };
+      }
+      if ((event.state === "running" || event.state === "scheduled") && previewEvents.length < 4) {
+        previewEvents.push({ session: group.session, event });
+      }
+    }
+  }
+
+  return { running, next, previewEvents };
+}
+
+/** Searches events by number ("WK 14", "14"), event name ("100m Brust"), or stroke/round. */
+export function searchEvents(meet: Meet, query: string): MeetEvent[] {
+  return meet.events
+    .filter((event) => {
+      const searchable = `WK ${event.number} WK${event.number} ${event.name} ${event.distance}m ${event.stroke}`;
+      return matchesEveryWord(searchable, query);
+    })
+    .sort((a, b) => a.session - b.session || a.order - b.order || a.number - b.number);
 }
 
 interface HeatWindow {

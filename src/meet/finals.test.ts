@@ -68,12 +68,29 @@ const scheduleAt = (swimmerId: string, clock: string) =>
   }));
 
 describe("finals in a swimmer's schedule", () => {
-  test("until the prelim is over, every matching final is listed as 'if qualified', with its time but no heat or lane", () => {
+  test("until the prelim is over, every matching final is listed as 'if qualified', with its time, seed estimate, and no heat or lane", () => {
     expect(scheduleAt("1", "2026-11-12T09:03")).toEqual([
       { eventNumber: 1, ifQualified: false, time: "09:00", heat: 1, lane: 4 },
       { eventNumber: 201, ifQualified: true, time: "16:55", heat: null, lane: null },
       { eventNumber: 101, ifQualified: true, time: "17:00", heat: null, lane: null },
     ]);
+
+    const aFinal = swimmerSchedule(meet, "1", "2026-11-12T09:03")?.swims.find((s) => s.eventNumber === 101);
+    const bFinal = swimmerSchedule(meet, "1", "2026-11-12T09:03")?.swims.find((s) => s.eventNumber === 201);
+    expect(aFinal?.qualificationEstimate).toEqual({
+      lanes: 8,
+      minRank: 1,
+      cutoffRank: 8,
+      seedRank: 1,
+      cutoffTime: 2800,
+    });
+    expect(bFinal?.qualificationEstimate).toEqual({
+      lanes: 8,
+      minRank: 9,
+      cutoffRank: 16,
+      seedRank: 1,
+      cutoffTime: 2800,
+    });
   });
 
   test("once the prelim is over, only the final actually swum is listed", () => {

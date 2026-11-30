@@ -74,7 +74,7 @@ export function swimDetail(meet: Meet, swimmerId: string, eventId: string, clock
     prelimTime,
     differenceFromPrelim: swimTime !== null && prelimTime !== null ? swimTime - prelimTime : null,
     reactionTime: swim.reactionTime,
-    splits: valid && swimTime !== null ? segments(swim, event.distance, swimTime) : [],
+    splits: valid && swimTime !== null ? splitSegments(swim, event.distance, swimTime) : [],
   };
 }
 
@@ -86,7 +86,7 @@ function prelimSwim(meet: Meet, final: SwimRecord): SwimRecord | null {
 }
 
 /** Measured splits plus the finish, each with the time since the previous measured distance. */
-function segments(swim: SwimRecord, distance: number, swimTime: number): SplitSegment[] {
+export function splitSegments(swim: SwimRecord, distance: number, swimTime: number): SplitSegment[] {
   const measured = [
     ...swim.splits.filter((split) => split.distance < distance).sort((a, b) => a.distance - b.distance),
     { distance, time: swimTime },

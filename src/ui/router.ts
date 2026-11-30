@@ -154,11 +154,17 @@ export function useRouter() {
   }, []);
 
   const navigate = useCallback((next: Route, { replace = false } = {}) => {
+    const url = routeToUrl(next);
+    const currentPath = `${window.location.pathname}${window.location.search}`;
+    if (url === currentPath && !replace) {
+      setRoute(next);
+      window.scrollTo({ top: 0 });
+      return;
+    }
     if (!replace) {
       // Snapshot current scroll position into the history entry we are leaving.
       syncScrollToCurrentUrl();
     }
-    const url = routeToUrl(next);
     if (replace) {
       window.history.replaceState(null, "", url);
     } else {

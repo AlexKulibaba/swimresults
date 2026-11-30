@@ -1,4 +1,12 @@
-import { eventsBySession, type Meet, type MeetClock, type SessionEventSummary } from "../meet";
+import { useMemo, useState } from "react";
+import {
+  eventsBySession,
+  findSwimmer,
+  type Meet,
+  type MeetClock,
+  type SessionEventSummary,
+} from "../meet";
+import { useFollows } from "./follows";
 import { formatDay, formatEventName, roundLabel } from "./format";
 
 interface Props {
@@ -8,39 +16,269 @@ interface Props {
   onOpenHeat: (eventId: string, heatId: string) => void;
 }
 
+type StatusFilter = "all" | "open" | "finished";
+type RoundFilter = "all" | "FIN" | "PRE";
+type GenderFilter = "all" | "F" | "M";
+
 const genderShort: Record<string, string> = {
   F: "w",
   M: "m",
   X: "mixed",
 };
 
+const strokeLabels: Record<string, string> = {
+  FREE: "Freistil",
+  BACK: "Rücken",
+  BREAST: "Brust",
+  FLY: "Schmetterling",
+  MEDLEY: "Lagen",
+};
+
 export function EventsView({ meet, clock, onOpenEvent, onOpenHeat }: Props) {
+  const { follows } = useFollows();
   const sessions = eventsBySession(meet, clock);
+
+  const [sessionFilter, setSessionFilter] = useState<number | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [roundFilter, setRoundFilter] = useState<RoundFilter>("all");
+  const [genderFilter, setGenderFilter] = useState<GenderFilter>("all");
+  const [strokeFilter, setStrokeFilter] = useState<string>("all");
+  const [onlyFollowed, setOnlyFollowed] = useState(false);
+
+  const eventById = useMemo(() => new Map(meet.events.map((e) => [e.id, e])), [meet.events]);
+
+  // Event IDs in which `me`, a followed swimmer, or a followed club participates.
+  const followedEventIds = useMemo(() => {
+    const ids = new Set<string>();
+    const trackedSwimmerIds = new Set<string>();
+
+    if (follows.me) {
+      const me = findSwimmer(meet, follows.me);
+      if (me) trackedSwimmerIds.add(me.id);
+    }
+    for (const key of follows.swimmers) {
+      const swimmer = findSwimmer(meet, key);
+      if (swimmer) trackedSwimmerIds.add(swimmer.id);
+    }
+
+    const followedClubs = new Set(follows.clubs);
+    if (trackedSwimmerIds.size === 0 && followedClubs.size === 0) return ids;
+
+    for (const swim of meet.swims) {
+      if (trackedSwimmerIds.has(swim.swimmerId) || followedClubs.has(swim.club)) {
+        ids.add(swim.eventId);
+      }
+    }
+    return ids;
+  }, [meet, follows]);
+
+  const availableStrokes = useMemo(() => {
+    const order = ["FREE", "BACK", "BREAST", "FLY", "MEDLEY"];
+    const present = new Set(meet.events.map((e) => e.stroke));
+    return order.filter((s) => present.has(s));
+  }, [meet.events]);
+
+  const hasFinals = useMemo(() => meet.events.some((e) => e.round === "FIN"), [meet.events]);
+  const hasPrelims = useMemo(() => meet.events.some((e) => e.round === "PRE"), [meet.events]);
+  const hasMultipleGenders = useMemo(() => {
+    const genders = new Set(meet.events.map((e) => e.gender));
+    return genders.has("F") && genders.has("M");
+  }, [meet.events]);
+
+  const filteredSessions = sessions
+    .filter(({ session }) => sessionFilter === "all" || session.number === sessionFilter)
+    .map(({ session, events }) => ({
+      session,
+      events: events.filter((event) => {
+        if (statusFilter === "open" && event.state === "finished") return false;
+        if (statusFilter === "finished" && event.state !== "finished") return false;
+        if (roundFilter !== "all" && event.round !== roundFilter) return false;
+        if (genderFilter !== "all" && event.gender !== genderFilter) return false;
+        if (strokeFilter !== "all" && eventById.get(event.id)?.stroke !== strokeFilter) return false;
+        if (onlyFollowed && !followedEventIds.has(event.id)) return false;
+        return true;
+      }),
+    }))
+    .filter(({ events }) => events.length > 0);
+
+  const visibleCount = filteredSessions.reduce((sum, group) => sum + group.events.length, 0);
+  const totalCount = meet.events.length;
+  const hasActiveFilter =
+    sessionFilter !== "all" ||
+    statusFilter !== "all" ||
+    roundFilter !== "all" ||
+    genderFilter !== "all" ||
+    strokeFilter !== "all" ||
+    onlyFollowed;
+
+  const resetFilters = () => {
+    setSessionFilter("all");
+    setStatusFilter("all");
+    setRoundFilter("all");
+    setGenderFilter("all");
+    setStrokeFilter("all");
+    setOnlyFollowed(false);
+  };
 
   return (
     <section className="stack">
       <header className="view-header">
-        <p className="view-header__kicker">{meet.summary.name}</p>
-        <h1>Wettkampffolge</h1>
+        <div className="wk-head">
+          <h1>Wettkampffolge</h1>
+          <span className="section__count num">
+            {hasActiveFilter ? `${visibleCount} / ${totalCount}` : totalCount}
+          </span>
+        </div>
       </header>
 
-      {sessions.map(({ session, events }) => (
-        <section key={session.number} className="session-block">
-          <div className="session-block__head">
-            <h2 className="session-block__title">Abschnitt {session.number}</h2>
-            <span className="session-block__meta num">
-              {formatDay(session.date)}
-              {session.daytime && ` · ${session.daytime} Uhr`}
-            </span>
+      <div className="wk-filters" aria-label="Wettkämpfe filtern">
+        {sessions.length > 1 && (
+          <div className="filter-tabs" role="group" aria-label="Abschnitt">
+            <button
+              type="button"
+              aria-pressed={sessionFilter === "all"}
+              className={`filter-tab${sessionFilter === "all" ? " filter-tab--active" : ""}`}
+              onClick={() => setSessionFilter("all")}
+            >
+              Alle Abschnitte
+            </button>
+            {sessions.map(({ session }) => {
+              const active = sessionFilter === session.number;
+              return (
+                <button
+                  key={session.number}
+                  type="button"
+                  aria-pressed={active}
+                  className={`filter-tab${active ? " filter-tab--active" : ""}`}
+                  onClick={() => setSessionFilter(active ? "all" : session.number)}
+                >
+                  Abschn. {session.number}
+                </button>
+              );
+            })}
           </div>
+        )}
 
-          <ol className="wk-list">
-            {events.map((event) => (
-              <EventRow key={event.id} event={event} onOpenEvent={onOpenEvent} onOpenHeat={onOpenHeat} />
-            ))}
-          </ol>
-        </section>
-      ))}
+        <div className="filter-tabs" role="group" aria-label="Status, Runde und Geschlecht">
+          {followedEventIds.size > 0 && (
+            <button
+              type="button"
+              aria-pressed={onlyFollowed}
+              className={`filter-tab${onlyFollowed ? " filter-tab--active" : ""}`}
+              onClick={() => setOnlyFollowed((v) => !v)}
+            >
+              Meine / Gefolgte <span className="filter-tab__count num">{followedEventIds.size}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            aria-pressed={statusFilter === "open"}
+            className={`filter-tab${statusFilter === "open" ? " filter-tab--active" : ""}`}
+            onClick={() => setStatusFilter((v) => (v === "open" ? "all" : "open"))}
+          >
+            Offen / Läuft
+          </button>
+          <button
+            type="button"
+            aria-pressed={statusFilter === "finished"}
+            className={`filter-tab${statusFilter === "finished" ? " filter-tab--active" : ""}`}
+            onClick={() => setStatusFilter((v) => (v === "finished" ? "all" : "finished"))}
+          >
+            Beendet
+          </button>
+          {hasFinals && (
+            <button
+              type="button"
+              aria-pressed={roundFilter === "FIN"}
+              className={`filter-tab${roundFilter === "FIN" ? " filter-tab--active" : ""}`}
+              onClick={() => setRoundFilter((v) => (v === "FIN" ? "all" : "FIN"))}
+            >
+              Finals
+            </button>
+          )}
+          {hasPrelims && (
+            <button
+              type="button"
+              aria-pressed={roundFilter === "PRE"}
+              className={`filter-tab${roundFilter === "PRE" ? " filter-tab--active" : ""}`}
+              onClick={() => setRoundFilter((v) => (v === "PRE" ? "all" : "PRE"))}
+            >
+              Vorläufe
+            </button>
+          )}
+          {hasMultipleGenders && (
+            <>
+              <button
+                type="button"
+                aria-pressed={genderFilter === "F"}
+                className={`filter-tab${genderFilter === "F" ? " filter-tab--active" : ""}`}
+                onClick={() => setGenderFilter((v) => (v === "F" ? "all" : "F"))}
+              >
+                Weiblich
+              </button>
+              <button
+                type="button"
+                aria-pressed={genderFilter === "M"}
+                className={`filter-tab${genderFilter === "M" ? " filter-tab--active" : ""}`}
+                onClick={() => setGenderFilter((v) => (v === "M" ? "all" : "M"))}
+              >
+                Männlich
+              </button>
+            </>
+          )}
+        </div>
+
+        {availableStrokes.length > 1 && (
+          <div className="filter-tabs" role="group" aria-label="Lage">
+            {availableStrokes.map((stroke) => {
+              const active = strokeFilter === stroke;
+              return (
+                <button
+                  key={stroke}
+                  type="button"
+                  aria-pressed={active}
+                  className={`filter-tab${active ? " filter-tab--active" : ""}`}
+                  onClick={() => setStrokeFilter(active ? "all" : stroke)}
+                >
+                  {strokeLabels[stroke] ?? stroke}
+                </button>
+              );
+            })}
+            {hasActiveFilter && (
+              <button type="button" className="filter-tab filter-tab--reset" onClick={resetFilters}>
+                Zurücksetzen ×
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {filteredSessions.length === 0 ? (
+        <div className="wk-empty">
+          <p className="muted">Keine Wettkämpfe entsprechen den aktuellen Filtern.</p>
+          <button type="button" className="btn-inline btn-inline--accent" onClick={resetFilters}>
+            Filter zurücksetzen
+          </button>
+        </div>
+      ) : (
+        filteredSessions.map(({ session, events }) => (
+          <section key={session.number} className="session-block">
+            <div className="session-block__head">
+              <h2 className="session-block__title">Abschnitt {session.number}</h2>
+              <span className="session-block__meta num">
+                {formatDay(session.date)}
+                {session.daytime && ` · ${session.daytime} Uhr`}
+              </span>
+            </div>
+
+            <ol className="wk-list">
+              {events.map((event) => (
+                <EventRow key={event.id} event={event} onOpenEvent={onOpenEvent} onOpenHeat={onOpenHeat} />
+              ))}
+            </ol>
+          </section>
+        ))
+      )}
     </section>
   );
 }

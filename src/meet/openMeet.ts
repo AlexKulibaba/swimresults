@@ -1,6 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { unzipSync } from "fflate";
 import type { Heat, Meet, MeetEvent, Place, Session, Split, Swimmer, SwimRecord } from "./model";
+import { convertWorldAquaticsMeet, isWorldAquaticsSnapshot } from "./worldAquatics";
 
 export type OpenMeetError = "not-a-lenex-meet";
 
@@ -14,7 +15,7 @@ const xmlParser = new XMLParser({
   isArray: (tagName) => repeatedTags.includes(tagName),
 });
 
-/** Opens a LENEX meet file: a zipped `.lxf` or a plain `.lef`. */
+/** Opens a meet file: a zipped LENEX `.lxf`, plain `.lef`, or a World Aquatics JSON snapshot. */
 export function openMeet(bytes: Uint8Array): OpenMeetResult {
   try {
     return { ok: true, meet: readMeet(bytes) };
@@ -69,8 +70,16 @@ interface LenexResult {
   SPLITS?: { SPLIT: { distance: string; swimtime: string }[] };
 }
 
-/** Throws when the bytes don't contain a LENEX meet. */
+/** Throws when the bytes don't contain a supported meet (LENEX or World Aquatics JSON). */
 function readMeet(bytes: Uint8Array): Meet {
+  if (!isZip(bytes)) {
+    const text = new TextDecoder("utf-8").decode(bytes).trimStart();
+    if (text.startsWith("{")) {
+      const parsed: unknown = JSON.parse(text);
+      if (isWorldAquaticsSnapshot(parsed)) return convertWorldAquaticsMeet(parsed);
+      throw new Error("unsupported JSON meet format");
+    }
+  }
   const lef = isZip(bytes) ? firstLefInZip(bytes) : bytes;
   const xml = new TextDecoder("utf-8").decode(lef);
   const meet = xmlParser.parse(xml).LENEX?.MEETS?.MEET?.[0];
