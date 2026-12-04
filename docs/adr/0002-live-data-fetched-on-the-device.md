@@ -1,5 +1,5 @@
 ---
-status: accepted (short term, until an organizer agrees to something better)
+status: accepted (short term, until an organizer agrees to something better); superseded in part by ADR 0003 for World Aquatics
 ---
 
 # Live data is fetched on the user's device, never by us
