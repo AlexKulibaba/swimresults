@@ -1,0 +1,616 @@
+import UIKit
+
+private typealias Fields = [String: Any]
+private struct Row {
+  var title: String
+  var detail: String
+  var action: (() -> Void)?
+}
+private class RowsController: UITableViewController {
+  var rows: [Row] = [] { didSet { tableView.reloadData() } }
+  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    rows.count
+  }
+  override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath)
+    -> UITableViewCell
+  {
+    let row = rows[indexPath.row]
+    let cell =
+      tableView.dequeueReusableCell(withIdentifier: "row")
+      ?? UITableViewCell(style: .subtitle, reuseIdentifier: "row")
+    var config = cell.defaultContentConfiguration()
+    config.text = row.title
+    config.secondaryText = row.detail
+    cell.contentConfiguration = config
+    cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
+    cell.selectionStyle = row.action == nil ? .none : .default
+    return cell
+  }
+  override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    tableView.deselectRow(at: indexPath, animated: true)
+    rows[indexPath.row].action?()
+  }
+}
+
+private enum MeetTab: Int, CaseIterable {
+  case myStarts, following, schedule, search
+
+  var title: String {
+    switch self {
+    case .myStarts: return "Meine Starts"
+    case .following: return "Gefolgt"
+    case .schedule: return "Zeitplan"
+    case .search: return "Suche"
+    }
+  }
+
+  var symbol: String {
+    switch self {
+    case .myStarts: return "person.crop.circle.badge.checkmark"
+    case .following: return "bookmark"
+    case .schedule: return "list.bullet"
+    case .search: return "magnifyingglass"
+    }
+  }
+}
+
+final class MeetTabBarController: UITabBarController {
+  private let engine: MeetEngine
+  private var pages: [MeetViewController] = []
+  fileprivate private(set) var replayDate: Date?
+  private let formatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
+    return formatter
+  }()
+
+  fileprivate var clock: String { formatter.string(from: replayDate ?? Date()) }
+
+  init(engine: MeetEngine) {
+    self.engine = engine
+    super.init(nibName: nil, bundle: nil)
+    modalPresentationStyle = .fullScreen
+    applyTheme()
+    pages = MeetTab.allCases.map { MeetViewController(engine: engine, tab: $0, tabs: self) }
+    viewControllers = pages.map { page in
+      let navigation = UINavigationController(rootViewController: page)
+      navigation.tabBarItem = UITabBarItem(
+        title: page.section.title, image: UIImage(systemName: page.section.symbol),
+        tag: page.section.rawValue)
+      return navigation
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  func setPrompt(_ prompt: String) {
+    for page in pages { page.navigationItem.prompt = prompt }
+  }
+
+  func refreshSnapshot() {
+    for page in pages { page.refreshSnapshot() }
+  }
+
+  fileprivate func showSearch() { selectedIndex = MeetTab.search.rawValue }
+
+  fileprivate func toggleTheme() {
+    let current = UserDefaults.standard.string(forKey: "meetTheme") ?? "system"
+    let next = current == "system" ? "dark" : (current == "dark" ? "light" : "system")
+    UserDefaults.standard.set(next, forKey: "meetTheme")
+    applyTheme()
+  }
+
+  private func applyTheme() {
+    switch UserDefaults.standard.string(forKey: "meetTheme") {
+    case "dark": overrideUserInterfaceStyle = .dark
+    case "light": overrideUserInterfaceStyle = .light
+    default: overrideUserInterfaceStyle = .unspecified
+    }
+  }
+
+  fileprivate func toggleReplay() {
+    if replayDate != nil {
+      setReplayDate(nil)
+    } else {
+      let first = engine.meet.sessions.sorted {
+        ($0.date, $0.daytime ?? "") < ($1.date, $1.daytime ?? "")
+      }.first
+      let start = (first?.date ?? engine.meet.summary.firstDay) + "T" + (first?.daytime ?? "08:00")
+      setReplayDate(formatter.date(from: String(start.prefix(16))) ?? Date())
+    }
+  }
+
+  fileprivate func setReplayDate(_ date: Date?) {
+    replayDate = date
+    for page in pages { page.refreshReplay() }
+  }
+}
+
+private final class MeetViewController: UITableViewController, UISearchResultsUpdating, UISearchBarDelegate {
+  private let engine: MeetEngine
+  let section: MeetTab
+  private weak var tabs: MeetTabBarController?
+  private let searchPage = MeetSearchPage()
+  private let search = UISearchController(searchResultsController: nil)
+  private let clockPicker = UIDatePicker()
+  private var replayControls: UIStackView?
+  private let headerStack = UIStackView()
+  private let startsView = MeetStartsView()
+  private let schedulePage = MeetSchedulePage()
+  private var hasStartsPage: Bool { section == .myStarts || section == .following }
+  private var replayButton: UIBarButtonItem?
+  private var tick: Timer?
+  func refreshSnapshot() {
+    if isViewLoaded { reloadRows() }
+    for vc in navigationController?.viewControllers ?? [] {
+      if let profile = vc as? ProfileViewController { profile.refresh() }
+    }
+    (navigationController?.topViewController as? HeatDetailController)?.refresh()
+    (navigationController?.topViewController as? HeatsOverviewController)?.refresh()
+  }
+  func refreshReplay() {
+    guard isViewLoaded else { return }
+    updateReplayControls()
+    reloadRows()
+    for vc in navigationController?.viewControllers ?? [] {
+      if let profile = vc as? ProfileViewController { profile.refresh() }
+    }
+  }
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    reloadRows()
+    tick?.invalidate()
+    tick = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+      if let self, section != .search, tabs?.replayDate == nil { reloadRows() }
+    }
+  }
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    tick?.invalidate()
+    tick = nil
+  }
+  private var clock: String { tabs?.clock ?? "" }
+  init(engine: MeetEngine, tab: MeetTab, tabs: MeetTabBarController) {
+    self.engine = engine
+    self.section = tab
+    self.tabs = tabs
+    super.init(style: tab == .myStarts || tab == .following ? .plain : .insetGrouped)
+    title = engine.summary["name"] as? String ?? tab.title
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    headerStack.axis = .vertical
+    if section == .schedule {
+      tableView.dataSource = schedulePage
+      tableView.delegate = schedulePage
+      tableView.sectionHeaderHeight = UITableView.automaticDimension
+      tableView.estimatedSectionHeaderHeight = 38
+      schedulePage.onFilter = { [weak self] in self?.reloadRows() }
+      schedulePage.onEvent = { [weak self] id in self?.showHeats(id) }
+      schedulePage.onPreviewEvent = { [weak self] id in self?.heatsController(id) }
+      schedulePage.onHeat = { [weak self] event, heat in self?.showHeat(event, heat) }
+      headerStack.addArrangedSubview(schedulePage.header)
+    } else if section == .search {
+      tableView.dataSource = searchPage
+      tableView.delegate = searchPage
+      tableView.backgroundColor = DS.Color.canvas
+      searchPage.onCommitPreview = { [weak self] destination in
+        self?.navigationController?.pushViewController(destination, animated: true)
+      }
+    }
+    if hasStartsPage {
+      tableView.separatorStyle = .none
+      tableView.backgroundColor = DS.Color.canvas
+      startsView.onSearch = { [weak self] in self?.tabs?.showSearch() }
+      startsView.onProfile = { [weak self] swimmer in self?.showSwimmer(swimmer) }
+      startsView.onClub = { [weak self] club in self?.showClub(club) }
+      startsView.onUnfollowSwimmer = { [weak self] swimmer in self?.unfollowSwimmer(swimmer) }
+      startsView.onUnfollowClub = { [weak self] club in self?.unfollowClub(club) }
+      startsView.onPreviewSwimmer = { [weak self] swimmer in self?.swimmerController(swimmer) }
+      startsView.onPreviewClub = { [weak self] club in self?.clubController(club) }
+      startsView.onFilterChange = { [weak self] in self?.reloadRows() }
+      startsView.onShare = { [weak self] text, source in
+        let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = source
+        share.popoverPresentationController?.sourceRect = source.bounds
+        self?.present(share, animated: true)
+      }
+      startsView.onHeat = { [weak self] eventID, heatID in self?.showHeat(eventID, heatID) }
+      startsView.onSwim = { [weak self] swimmerID, eventID in self?.detail(swimmerID, eventID) }
+      startsView.onResize = { [weak self] in self?.sizeHeader() }
+      headerStack.addArrangedSubview(startsView)
+    }
+    if hasStartsPage || section == .schedule {
+      registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: MeetViewController, _) in
+        controller.reloadRows()
+      }
+    }
+    if section == .search {
+      definesPresentationContext = true
+      navigationItem.searchController = search
+      navigationItem.hidesSearchBarWhenScrolling = false
+      search.searchResultsUpdater = self
+      search.obscuresBackgroundDuringPresentation = false
+      search.hidesNavigationBarDuringPresentation = false
+      search.searchBar.placeholder = "Schwimmer, Vereine, Wettkämpfe"
+      search.searchBar.scopeButtonTitles = MeetSearchPage.Scope.allCases.map(\.title)
+      search.searchBar.showsScopeBar = true
+      search.searchBar.delegate = self
+    }
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
+      title: "Mediathek", primaryAction: UIAction { [weak self] _ in
+        self?.tabs?.dismiss(animated: true)
+      })
+    let replay = UIBarButtonItem(
+      image: UIImage(systemName: "clock.arrow.circlepath"),
+      primaryAction: UIAction { [weak self] _ in self?.tabs?.toggleReplay() })
+    replayButton = replay
+    navigationItem.rightBarButtonItems = [
+      UIBarButtonItem(
+        image: UIImage(systemName: "circle.lefthalf.filled"),
+        primaryAction: UIAction(title: "Theme") { [weak self] _ in self?.tabs?.toggleTheme() }),
+      replay,
+    ]
+    refreshReplay()
+  }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    sizeHeader()
+  }
+  private func sizeHeader() {
+    guard tableView.tableHeaderView === headerStack, tableView.bounds.width > 0 else { return }
+    let size = headerStack.systemLayoutSizeFitting(
+      CGSize(width: tableView.bounds.width, height: 0), withHorizontalFittingPriority: .required,
+      verticalFittingPriority: .fittingSizeLevel)
+    let fitted = CGSize(width: tableView.bounds.width, height: ceil(size.height))
+    guard headerStack.frame.size != fitted else { return }
+    headerStack.frame.size = fitted
+    tableView.tableHeaderView = headerStack
+  }
+  private func updateReplayControls() {
+    let date = tabs?.replayDate
+    replayButton?.accessibilityLabel = date == nil ? "Replay" : "Use current time"
+    replayButton?.tintColor = date == nil ? nil : .systemOrange
+    guard let date else {
+      replayControls?.isHidden = true
+      tableView.tableHeaderView = hasStartsPage || section == .schedule ? headerStack : nil
+      return
+    }
+    clockPicker.setDate(date, animated: false)
+    if replayControls == nil {
+      clockPicker.datePickerMode = .dateAndTime
+      clockPicker.preferredDatePickerStyle = .compact
+      clockPicker.addAction(UIAction { [weak self] _ in
+        guard let self else { return }
+        tabs?.setReplayDate(clockPicker.date)
+      }, for: .valueChanged)
+      let steps = UIStackView(arrangedSubviews: [-15, 15, 60].map { minutes in
+        let button = UIButton(type: .system, primaryAction: UIAction(
+          title: "\(minutes > 0 ? "+" : "")\(minutes) min"
+        ) { [weak self] _ in
+          guard let tabs = self?.tabs, let date = tabs.replayDate else { return }
+          tabs.setReplayDate(date.addingTimeInterval(Double(minutes) * 60))
+        })
+        return button
+      })
+      steps.spacing = 12
+      let controls = UIStackView(arrangedSubviews: [clockPicker, steps])
+      controls.axis = .vertical
+      controls.alignment = .center
+      controls.spacing = 4
+      controls.isLayoutMarginsRelativeArrangement = true
+      controls.directionalLayoutMargins = NSDirectionalEdgeInsets(
+        top: 8, leading: 16, bottom: 8, trailing: 16)
+      replayControls = controls
+      headerStack.insertArrangedSubview(controls, at: 0)
+    }
+    replayControls?.isHidden = false
+    if tableView.tableHeaderView !== headerStack { tableView.tableHeaderView = headerStack }
+  }
+  func updateSearchResults(for searchController: UISearchController) { reloadRows() }
+  func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) { reloadRows() }
+  private func reloadRows() {
+    switch section {
+    case .myStarts:
+      let key = defaults.string(forKey: "me")
+      let swimmer = key.flatMap { engine.query("findSwimmer", [$0]) as? Fields }
+      let id = swimmer?["id"] as? String
+      let schedule = id.flatMap { engine.query("swimmerSchedule", [$0, clock]) as? Fields }
+      startsView.render(profileKey: key, swimmer: swimmer, swims: schedule?["swims"] as? [Fields] ?? [], clock: clock)
+      sizeHeader()
+      return
+    case .following:
+      renderFollowing()
+      sizeHeader()
+      return
+    case .schedule:
+      let groups = engine.query("eventsBySession", [clock]) as? [Fields] ?? []
+      schedulePage.render(tableView, groups: groups, meet: engine.meet, myKey: defaults.string(forKey: "me"),
+                          swimmerKeys: follows("swimmers"), clubs: follows("clubs"))
+      sizeHeader()
+      return
+    case .search: searchPage.groups = searchGroups()
+    }
+    tableView.reloadData()
+  }
+
+  private func searchGroups() -> [MeetSearchPage.Group] {
+    let query = (search.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let scope = MeetSearchPage.Scope(rawValue: search.searchBar.selectedScopeButtonIndex) ?? .all
+    var groups: [MeetSearchPage.Group] = []
+    func add(_ title: String, _ items: [MeetSearchPage.Item]) {
+      if !items.isEmpty { groups.append(.init(title: title, items: items)) }
+    }
+    if query.isEmpty {
+      add("Suche", [.init(title: "Wettkampf durchsuchen", detail: "Suche nach einem Namen, einer Strecke oder einer WK-Nummer.")])
+    }
+    if !query.isEmpty && (scope == .all || scope == .swimmers) {
+      let followed = Set(follows("swimmers"))
+      let mine = defaults.string(forKey: "me")
+      let swimmers = engine.query("searchSwimmers", [query]) as? [Fields] ?? []
+      add("Schwimmer", swimmers.map { swimmer in
+        let first = swimmer["firstName"] as? String ?? ""
+        let last = swimmer["lastName"] as? String ?? ""
+        let year = (swimmer["jahrgang"] as? Int).map { "Jg. \($0)" }
+        let clubs = swimmer["clubs"] as? [String] ?? []
+        let detail = ([year].compactMap { $0 } + clubs).joined(separator: " · ")
+        let key = engine.query("swimmerKey", [swimmer]) as? String
+        var item = MeetSearchPage.Item(title: person(swimmer), detail: detail,
+          avatar: { DS.swimmerAvatar(firstName: first, lastName: last) },
+          open: { [weak self] in self?.showSwimmer(swimmer) },
+          preview: { [weak self] in self?.swimmerController(swimmer) })
+        if let key, key != mine {
+          item.followed = followed.contains(key)
+          item.toggle = { [weak self] in self?.toggleSearchFollow(key, kind: "swimmers") }
+        }
+        return item
+      })
+    }
+    if scope == .all || scope == .clubs {
+      let followed = Set(follows("clubs"))
+      let matches = engine.query("searchClubs", [query]) as? [Fields] ?? []
+      let clubs = query.isEmpty ? Array(matches.sorted {
+        ($0["swimmerCount"] as? Int ?? 0) > ($1["swimmerCount"] as? Int ?? 0)
+      }.prefix(5)) : matches
+      add(query.isEmpty ? "Teilnehmerstärkste Vereine" : "Vereine", clubs.compactMap { club in
+        guard let name = club["name"] as? String else { return nil }
+        let count = club["swimmerCount"] as? Int ?? 0
+        return .init(title: name, detail: count == 1 ? "1 Schwimmer" : "\(count) Schwimmer",
+          avatar: { DS.groupAvatar() }, followed: followed.contains(name),
+          toggle: { [weak self] in self?.toggleSearchFollow(name, kind: "clubs") },
+          open: { [weak self] in self?.showClub(name) }, preview: { [weak self] in self?.clubController(name) })
+      })
+    }
+    if !query.isEmpty && (scope == .all || scope == .events) {
+      let events = engine.query("searchEvents", [query]) as? [Fields] ?? []
+      add("Wettkämpfe", events.compactMap { event in
+        guard let id = event["id"] as? String else { return nil }
+        let name = DisplayFormat.cleanEventName(event["name"] as? String ?? "")
+        let round = event["round"] as? String ?? ""
+        let detail = DisplayFormat.extractFinalLabel(eventName: name, round: round) ?? DisplayFormat.roundName(round)
+        return .init(title: "WK \(event["number"] ?? "–") · \(name)", detail: detail,
+          open: { [weak self] in self?.showHeats(id) }, preview: { [weak self] in self?.heatsController(id) })
+      })
+    }
+    if groups.isEmpty {
+      add("Suche", [.init(title: "Keine Ergebnisse", detail: "Probiere einen anderen Suchbegriff oder wähle einen anderen Bereich.")])
+    }
+    return groups
+  }
+
+  private func toggleSearchFollow(_ key: String, kind: String) {
+    let current = follows(kind)
+    defaults.set(current.contains(key) ? current.filter { $0 != key } : current + [key], forKey: kind)
+    reloadRows()
+  }
+  private func swimmerController(_ swimmer: Fields) -> UIViewController? {
+    guard let id = swimmer["id"] as? String,
+      let key = engine.query("swimmerKey", [swimmer]) as? String else { return nil }
+    return ProfileViewController(
+      swimmerID: id,
+      load: { [weak self] swimmerID in
+        guard let self,
+              let schedule = engine.query("swimmerSchedule", [swimmerID, clock]) as? Fields,
+              let person = schedule["swimmer"] as? Fields else { return nil }
+        return (person, schedule["swims"] as? [Fields] ?? [], key, clock)
+      },
+      isFollowed: { [weak self] in self?.follows("swimmers").contains(key) ?? false },
+      isMe: { [weak self] in self?.defaults.string(forKey: "me") == key },
+      onToggleFollow: { [weak self] in
+        guard let self else { return }
+        let current = follows("swimmers")
+        defaults.set(current.contains(key) ? current.filter { $0 != key } : current + [key], forKey: "swimmers")
+        reloadRows()
+      },
+      onToggleMe: { [weak self] in
+        guard let self else { return }
+        let active = defaults.string(forKey: "me") == key
+        defaults.set(active ? nil : key, forKey: "me")
+        reloadRows()
+      },
+      onOpenClub: { [weak self] club in self?.showClub(club) },
+      onOpenSwimmer: { [weak self] person in self?.showSwimmer(person) },
+      onPreviewSwimmer: { [weak self] person in self?.swimmerController(person) },
+      onPreviewClub: { [weak self] club in self?.clubController(club) },
+      onHeat: { [weak self] event, heat in self?.showHeat(event, heat) },
+      onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) },
+      onShare: { [weak self] text, source in
+        guard let self else { return }
+        let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = source
+        share.popoverPresentationController?.sourceRect = source.bounds
+        present(share, animated: true)
+      }
+    )
+  }
+  private func showSwimmer(_ swimmer: Fields) {
+    guard let vc = swimmerController(swimmer) else { return }
+    navigationController?.pushViewController(vc, animated: true)
+  }
+  private func clubController(_ name: String) -> UIViewController? {
+    guard engine.query("clubSchedule", [name, clock]) is Fields else { return nil }
+    return ProfileViewController(
+      clubName: name,
+      load: { [weak self] clubName in
+        guard let self,
+              let schedule = engine.query("clubSchedule", [clubName, clock]) as? Fields,
+              let club = schedule["club"] as? Fields else { return nil }
+        return (
+          club["name"] as? String ?? clubName,
+          club["swimmerCount"] as? Int ?? 0,
+          schedule["upcoming"] as? [Fields] ?? [],
+          schedule["completed"] as? [Fields] ?? [],
+          clock
+        )
+      },
+      isFollowed: { [weak self] in self?.follows("clubs").contains(name) ?? false },
+      onToggleFollow: { [weak self] in
+        guard let self else { return }
+        let current = follows("clubs")
+        defaults.set(current.contains(name) ? current.filter { $0 != name } : current + [name], forKey: "clubs")
+        reloadRows()
+      },
+      onOpenClub: { [weak self] club in self?.showClub(club) },
+      onOpenSwimmer: { [weak self] person in self?.showSwimmer(person) },
+      onPreviewSwimmer: { [weak self] person in self?.swimmerController(person) },
+      onPreviewClub: { [weak self] club in self?.clubController(club) },
+      onHeat: { [weak self] event, heat in self?.showHeat(event, heat) },
+      onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) },
+      onShare: { [weak self] text, source in
+        guard let self else { return }
+        let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = source
+        share.popoverPresentationController?.sourceRect = source.bounds
+        present(share, animated: true)
+      }
+    )
+  }
+  private func showClub(_ name: String) {
+    guard let vc = clubController(name) else { return }
+    navigationController?.pushViewController(vc, animated: true)
+  }
+  private func unfollowSwimmer(_ swimmer: Fields) {
+    guard let key = engine.query("swimmerKey", [swimmer]) as? String else { return }
+    defaults.set(follows("swimmers").filter { $0 != key }, forKey: "swimmers")
+    reloadRows()
+  }
+  private func unfollowClub(_ name: String) {
+    defaults.set(follows("clubs").filter { $0 != name }, forKey: "clubs")
+    reloadRows()
+  }
+  private func renderFollowing() {
+    let swimmerKeys = follows("swimmers")
+    let clubNames = follows("clubs")
+    let home = engine.query("homePage", [
+      ["me": defaults.string(forKey: "me") as Any? ?? NSNull(), "swimmers": swimmerKeys, "clubs": clubNames], clock,
+    ]) as? Fields
+    let feed = home?["followed"] as? Fields
+    let swimmers = swimmerKeys.compactMap { engine.query("findSwimmer", [$0]) as? Fields }
+    let clubs = clubNames.filter { name in
+      (engine.query("searchClubs", [name]) as? [Fields] ?? []).contains { $0["name"] as? String == name }
+    }
+    startsView.renderFollowing(clubs: clubs, swimmers: swimmers, hasFollows: !swimmerKeys.isEmpty || !clubNames.isEmpty,
+                               recent: feed?["recent"] as? [Fields] ?? [],
+                               upcoming: feed?["upcoming"] as? [Fields] ?? [],
+                               clock: clock)
+  }
+  private var defaults: UserDefaults { .standard }
+  private func follows(_ kind: String) -> [String] { defaults.stringArray(forKey: kind) ?? [] }
+  private func rowsController(_ title: String, _ rows: [Row]) -> RowsController {
+    let vc = RowsController(style: .insetGrouped)
+    vc.title = title
+    vc.rows = rows
+    return vc
+  }
+  private func show(_ title: String, _ rows: [Row]) {
+    navigationController?.pushViewController(rowsController(title, rows), animated: true)
+  }
+  private func person(_ s: Fields) -> String { "\(s["firstName"] ?? "") \(s["lastName"] ?? "")" }
+  private func time(_ value: Any?) -> String {
+    guard let n = (value as? NSNumber)?.intValue else { return "–" }
+    return String(
+      format: "%@%d:%02d.%02d", n < 0 ? "−" : "", abs(n) / 6000, abs(n) / 100 % 60, abs(n) % 100)
+  }
+  private func detail(_ id: String, _ event: String) {
+    guard let d = engine.query("swimDetail", [id, event, clock]) as? Fields else { return }
+    var rows = [
+      Row(
+        title: d["status"] as? String ?? time(d["swimTime"]),
+        detail: "Result · entry \(time(d["entryTime"]))")
+    ]
+    rows += (d["places"] as? [Fields] ?? []).map {
+      Row(title: "Place \($0["place"] ?? "")", detail: $0["group"] as? String ?? "")
+    }
+    for (key, label) in [
+      ("prelimTime", "Prelim"), ("reactionTime", "Reaction"),
+      ("differenceFromEntryTime", "Difference from entry"),
+    ] where d[key] is NSNumber { rows.append(Row(title: label, detail: time(d[key]))) }
+    rows += (d["splits"] as? [Fields] ?? []).map {
+      Row(
+        title: "\($0["to"] ?? "") m · \(time($0["cumulative"]))",
+        detail: "Segment \(time($0["segment"]))")
+    }
+    let ref = ["swimmerId": id, "eventId": event]
+    rows.append(
+      Row(title: "Compare swims", detail: "Same stroke and distance") { [weak self] in
+        guard let self else { return }
+        let others = engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []
+        show(
+          "Compare with",
+          others.map { other in
+            let s = other["swimmer"] as? Fields ?? [:]
+            return Row(title: self.person(s), detail: self.time(other["swimTime"])) { [weak self] in
+              guard let self,
+                let c = engine.query(
+                  "compareSwims",
+                  [ref, ["swimmerId": s["id"], "eventId": other["eventId"]], clock]) as? Fields
+              else { return }
+              navigationController?.pushViewController(SplitComparisonController(c), animated: true)
+            }
+          })
+      })
+    show(d["eventName"] as? String ?? "Swim", rows)
+  }
+  private func heatsController(_ id: String) -> HeatsOverviewController {
+    let vc = HeatsOverviewController(load: { [weak self] in
+      guard let self else { return nil }
+      return engine.query("eventHeats", [id, clock]) as? Fields
+    }, isFollowed: { [weak self] swimmer in self?.isFollowing(swimmer) ?? false })
+    vc.onHeat = { [weak self, weak vc] heatID in self?.showHeat(id, heatID, overview: vc) }
+    vc.onPreviewHeat = { [weak self, weak vc] heatID in self?.heatController(id, heatID, overview: vc) }
+    return vc
+  }
+  private func showHeats(_ id: String, replacing current: UIViewController? = nil) {
+    guard let navigationController else { return }
+    let vc = heatsController(id)
+    if let current, navigationController.topViewController === current {
+      navigationController.setViewControllers(Array(navigationController.viewControllers.dropLast()) + [vc], animated: true)
+    } else {
+      navigationController.pushViewController(vc, animated: true)
+    }
+  }
+  private func heatController(_ eventID: String, _ heatID: String, overview: UIViewController? = nil) -> HeatDetailController {
+    let heat = HeatDetailController(heatID: heatID, load: { [weak self] id in
+      guard let self else { return nil }
+      return engine.query("heatDetail", [eventID, id, clock]) as? Fields
+    }, isFollowed: { [weak self] swimmer in self?.isFollowing(swimmer) ?? false })
+    heat.onAll = { [weak self, weak heat, weak overview] in
+      guard let self else { return }
+      if let overview { navigationController?.popToViewController(overview, animated: true) }
+      else { showHeats(eventID, replacing: heat) }
+    }
+    heat.onSwim = { [weak self] id in self?.detail(id, eventID) }
+    heat.onProfile = { [weak self] swimmer in self?.showSwimmer(swimmer) }
+    heat.onPreviewProfile = { [weak self] swimmer in self?.swimmerController(swimmer) }
+    return heat
+  }
+  private func showHeat(_ eventID: String, _ heatID: String, overview: UIViewController? = nil) {
+    navigationController?.pushViewController(heatController(eventID, heatID, overview: overview), animated: true)
+  }
+  private func isFollowing(_ swimmer: Fields) -> Bool {
+    guard let key = engine.query("swimmerKey", [swimmer]) as? String else { return false }
+    return follows("swimmers").contains(key)
+  }
+}
