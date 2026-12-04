@@ -1,6 +1,6 @@
 import { entryRank, type EntryRank } from "./entryRanks";
 import { sessionHeatStates, type HeatState } from "./events";
-import type { Meet, Place, Round, Swimmer, SwimRecord, SwimStatus } from "./model";
+import type { HeatResultStatus, Meet, Place, Round, Swimmer, SwimRecord, SwimStatus } from "./model";
 import { awardsMedals, eventIsOver } from "./rounds";
 import type { MeetClock } from "./schedule";
 import { splitSegments, type SplitSegment } from "./swimDetail";
@@ -28,6 +28,8 @@ export interface EventHeat {
   heatCount: number;
   daytime: string | null;
   state: HeatState;
+  /** Live timing only: whether the published results are still provisional. */
+  resultStatus: HeatResultStatus | null;
   lanes: HeatLane[];
 }
 
@@ -114,6 +116,7 @@ export function eventHeats(meet: Meet, eventId: string, clock: MeetClock): Event
       heatCount,
       daytime: heat.daytime ?? event.daytime ?? session.daytime,
       state,
+      resultStatus: heat.resultStatus ?? null,
       lanes,
     };
   });

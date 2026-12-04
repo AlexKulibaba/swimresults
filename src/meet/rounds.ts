@@ -35,6 +35,7 @@ export function awardsMedals(meet: Meet, event: MeetEvent): boolean {
 
 /** An event is over once its last heat has started: its places, and for a prelim its finals, are then set. */
 export function eventIsOver(meet: Meet, event: MeetEvent, clock: MeetClock): boolean {
+  if (event.heats.length > 0 && event.heats.every((heat) => heat.resultStatus)) return true;
   const session = meet.sessions.find((candidate) => candidate.number === event.session);
   const lastHeat = event.heats.at(-1);
   const time = lastHeat?.daytime ?? event.daytime ?? session?.daytime ?? "00:00";

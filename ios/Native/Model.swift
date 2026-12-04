@@ -18,6 +18,8 @@ struct Heat: Codable {
   var id: String
   var number: Int
   var daytime: String?
+  /// "official" or "provisional" once live timing has published the heat; nil otherwise.
+  var resultStatus: String? = nil
 }
 struct MeetEvent: Codable {
   var id: String

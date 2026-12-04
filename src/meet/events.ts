@@ -1,4 +1,4 @@
-import type { Heat, Meet, MeetEvent, Round, Session } from "./model";
+import type { Heat, HeatResultStatus, Meet, MeetEvent, Round, Session } from "./model";
 import type { MeetClock } from "./schedule";
 import { matchesEveryWord } from "./swimmers";
 
@@ -10,6 +10,7 @@ export interface HeatProgressItem {
   number: number;
   daytime: string | null;
   state: HeatState;
+  resultStatus: HeatResultStatus | null;
 }
 
 export interface SessionEventSummary {
@@ -110,7 +111,9 @@ export function sessionHeatStates(meet: Meet, sessionNumber: number, clock: Meet
   const windows = buildSessionHeatWindows(session, sessionEvents);
   const stateByHeatId = new Map<string, HeatState>();
   for (const window of windows) {
-    stateByHeatId.set(window.heat.id, heatStateAt(window.start, window.nextStart, clock));
+    // Published live results finish a heat even if the schedule says the next one hasn't started.
+    const state = window.heat.resultStatus ? "finished" : heatStateAt(window.start, window.nextStart, clock);
+    stateByHeatId.set(window.heat.id, state);
   }
   return stateByHeatId;
 }
@@ -146,6 +149,7 @@ export function eventsBySession(meet: Meet, clock: MeetClock): SessionEvents[] {
           number: heat.number,
           daytime: heat.daytime,
           state: stateByHeatId.get(heat.id) ?? "scheduled",
+          resultStatus: heat.resultStatus ?? null,
         }));
 
       const finishedHeats = heats.filter((heat) => heat.state === "finished").length;

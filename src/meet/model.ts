@@ -49,7 +49,14 @@ export interface Heat {
   number: number;
   /** Scheduled start, "HH:MM". */
   daytime: string | null;
+  /**
+   * Set once live timing has published the heat's results; absent for meet files and for
+   * heats still on the start list. Provisional results may still be corrected.
+   */
+  resultStatus?: HeatResultStatus;
 }
+
+export type HeatResultStatus = "official" | "provisional";
 
 /** An individual event; relays are not part of the meet model. */
 export interface MeetEvent {

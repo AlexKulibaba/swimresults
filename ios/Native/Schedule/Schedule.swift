@@ -43,6 +43,7 @@ func eventBefore(_ m: Meet, _ a: MeetEvent, _ b: MeetEvent) -> Bool {
   return (bd, b.session, b.order) > (ad, a.session, a.order)
 }
 func eventIsOver(_ m: Meet, _ e: MeetEvent, _ clock: String) -> Bool {
+  if !e.heats.isEmpty && e.heats.allSatisfy({ $0.resultStatus != nil }) { return true }
   let session = m.sessions.first(where: { $0.number == e.session })
   let t = e.heats.last?.daytime ?? e.daytime ?? session?.daytime ?? "00:00"
   return "\(session?.date ?? "")T\(t)" < clock

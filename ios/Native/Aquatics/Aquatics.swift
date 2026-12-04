@@ -195,7 +195,7 @@ func parseAquatics(_ data: Data) throws -> Meet {
       let n = Int(String(describing: h["UnitCode"] ?? "")) ?? 0
       let number = n == 0 ? i + 1 : n
       let heat = id + "-h\(number)"
-      heats.append(Heat(id: heat, number: number, daytime: clock(h["Time"] as? String)))
+      var published = false
       for row in h["Results"] as? [Row] ?? [] {
         let club =
           (row["NAT"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -211,6 +211,8 @@ func parseAquatics(_ data: Data) throws -> Meet {
           swimmers.append(makeSwimmer(person, row, club, year))
         }
         let time = waTime(row["Time"] as? String)
+        let rowStatus = status(row["ScoringAbbr"] as? String, time)
+        if time != nil || (rowStatus != nil && rowStatus != "WDR") { published = true }
         let rank = row["Rank"] as? Int ?? 0
         let splits = (row["Splits"] as? [Row] ?? []).compactMap { s -> Split? in
           guard let d = splitDistance(s["Distance"] as? String),
@@ -221,10 +223,17 @@ func parseAquatics(_ data: Data) throws -> Meet {
         swims.append(
           SwimRecord(
             swimmerId: person, eventId: id, club: club, heatId: heat, lane: row["Lane"] as? Int,
-            status: status(row["ScoringAbbr"] as? String, time), entryTime: nil, swimTime: time,
+            status: rowStatus, entryTime: nil, swimTime: time,
             reactionTime: reaction(row["RT"] as? String), splits: splits,
             places: rank > 0 ? [Place(group: "Offene Wertung", place: rank)] : []))
       }
+      // Official once World Aquatics marks it so; provisional while published results await that.
+      let resultStatus =
+        h["ResultStatus"] as? String == "OFFICIAL" ? "official" : published ? "provisional" : nil
+      heats.append(
+        Heat(
+          id: heat, number: number, daytime: clock(h["Time"] as? String),
+          resultStatus: resultStatus))
     }
     events.append(
       MeetEvent(

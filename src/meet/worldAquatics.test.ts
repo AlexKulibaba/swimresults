@@ -234,4 +234,75 @@ describe("World Aquatics converter", () => {
       expect(result.meet.events).toHaveLength(4);
     }
   });
+
+  describe("live heats", () => {
+    const row = (lane: number, time?: string, rank?: number) => ({
+      PersonId: `p-${lane}`,
+      FullName: `LANE${lane} Swimmer`,
+      NAT: "GER",
+      Lane: lane,
+      ...(time ? { Time: time, Rank: rank } : {}),
+      Splits: [],
+    });
+    const live = (heat1Status: string, heat1Rows: object[], heat2Status = "START_LIST", heat2Rows = [row(1), row(2)]) =>
+      convertWorldAquaticsMeet({
+        ...sampleSnapshot,
+        events: [
+          {
+            Id: "ev-w100fr",
+            DisciplineName: "Women's 100m Freestyle",
+            Gender: "Women",
+            Heats: [
+              { Name: "Heat 1", UnitCode: "01", PhaseName: "Heats", Date: "2026-12-04", Time: "10:00:00", ResultStatus: heat1Status, Results: heat1Rows },
+              { Name: "Heat 2", UnitCode: "02", PhaseName: "Heats", Date: "2026-12-04", Time: "10:05:00", ResultStatus: heat2Status, Results: heat2Rows },
+            ],
+          },
+        ],
+      } as WorldAquaticsSnapshot);
+
+    it("marks heats provisional or official only once results are published", () => {
+      const startList = live("START_LIST", [row(1), row(2)]);
+      expect(startList.events[0]!.heats.map((h) => h.resultStatus)).toEqual([undefined, undefined]);
+
+      const provisional = live("UNOFFICIAL", [row(1, "53.10", 2), { ...row(2), ScoringAbbr: "DNS" }, row(3, "52.90", 1)]);
+      expect(provisional.events[0]!.heats.map((h) => h.resultStatus)).toEqual(["provisional", undefined]);
+
+      const official = live("OFFICIAL", [row(1, "53.10", 2), row(3, "52.90", 1)]);
+      expect(official.events[0]!.heats[0]!.resultStatus).toBe("official");
+    });
+
+    it("shows a published heat as finished before the next heat's scheduled start", () => {
+      const meet = live("UNOFFICIAL", [row(1, "53.10", 2), { ...row(2), ScoringAbbr: "DNS" }, row(3, "52.90", 1)]);
+      const event = meet.events[0]!;
+      // The schedule alone would still call heat 1 running at 10:02.
+      const detail = heatDetail(meet, event.id, event.heats[0]!.id, "2026-12-04T10:02");
+      expect(detail?.heat.state).toBe("finished");
+      expect(detail?.heat.resultStatus).toBe("provisional");
+      const lanes = detail!.heat.lanes;
+      expect(lanes.map((l) => l.swimTime)).toEqual([5310, null, 5290]);
+      expect(lanes[1]!.status).toBe("DNS");
+      // Overall places wait until every heat of the event is published.
+      expect(lanes.every((l) => l.places.length === 0)).toBe(true);
+
+      const heat2 = heatDetail(meet, event.id, event.heats[1]!.id, "2026-12-04T10:02");
+      expect(heat2?.heat.state).toBe("scheduled");
+      expect(heat2?.heat.resultStatus).toBeNull();
+    });
+
+    it("shows places once every heat of the event is published", () => {
+      const meet = live("OFFICIAL", [row(1, "53.10", 2)], "UNOFFICIAL", [row(1, "52.90", 1)]);
+      const event = meet.events[0]!;
+      const detail = heatDetail(meet, event.id, event.heats[0]!.id, "2026-12-04T10:06");
+      expect(detail?.heat.lanes[0]!.places).toEqual([{ group: "Offene Wertung", place: 2 }]);
+    });
+
+    it("keeps heat and event ids stable from start list to corrected result", () => {
+      const before = live("START_LIST", [row(1), row(2)]);
+      const after = live("OFFICIAL", [row(1, "53.10", 1), row(2, "53.20", 2)]);
+      expect(after.events.map((e) => [e.id, e.heats.map((h) => h.id)])).toEqual(
+        before.events.map((e) => [e.id, e.heats.map((h) => h.id)]),
+      );
+    });
+  });
 });
+

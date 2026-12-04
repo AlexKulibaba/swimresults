@@ -18,8 +18,11 @@ private func states(_ m: Meet, _ number: Int, _ clock: String) -> [String: Strin
   for i in flat.indices {
     let start = flat[i].1
     let next = flat.dropFirst(i + 1).first { $0.1 > start }?.1
+    // Published live results finish a heat even if the schedule says the next one hasn't started.
     out[flat[i].0.id] =
-      clock < start
+      flat[i].0.resultStatus != nil
+      ? "finished"
+      : clock < start
       ? "scheduled"
       : ((next != nil && clock < next!) || (next == nil && clock == start) ? "running" : "finished")
   }
@@ -40,6 +43,7 @@ private func sessionEvents(_ m: Meet, _ clock: String) -> [[String: Any]] {
         [
           "id": h.id, "number": h.number, "daytime": h.daytime.map { $0 as Any } ?? NSNull(),
           "state": heatStates[h.id] ?? "scheduled",
+          "resultStatus": h.resultStatus.map { $0 as Any } ?? NSNull(),
         ]
       }
       let f = hs.filter { ($0["state"] as? String) == "finished" }.count
@@ -115,7 +119,7 @@ private func eventHeats(_ m: Meet, _ id: String, _ clock: String) -> [String: An
     return [
       "id": h.id, "number": h.number, "heatCount": sorted.count,
       "daytime": (h.daytime ?? e.daytime ?? s.daytime).map { $0 as Any } ?? NSNull(), "state": st,
-      "lanes": lanes,
+      "resultStatus": h.resultStatus.map { $0 as Any } ?? NSNull(), "lanes": lanes,
     ]
   }
   return [
