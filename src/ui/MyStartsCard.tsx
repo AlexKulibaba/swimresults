@@ -209,7 +209,7 @@ export function MyStartsCard({
                       ? statusCode(swim.status)
                       : EMPTY_TIME;
                   const diff =
-                    completed && swim.swimTime !== null && swim.entryTime !== null
+                    completed && swim.status === null && swim.swimTime !== null && swim.entryTime !== null
                       ? swim.swimTime - swim.entryTime
                       : null;
                   const qualEst = swim.ifQualified ? swim.qualificationEstimate ?? null : null;

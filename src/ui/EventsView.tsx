@@ -6,7 +6,7 @@ import {
   type MeetClock,
   type SessionEventSummary,
 } from "../meet";
-import { useFollows } from "./follows";
+import { BookmarkIcon, useFollows } from "./follows";
 import { formatDay, formatEventName, roundLabel } from "./format";
 
 interface Props {
@@ -47,29 +47,25 @@ export function EventsView({ meet, clock, onOpenEvent, onOpenHeat }: Props) {
 
   const eventById = useMemo(() => new Map(meet.events.map((e) => [e.id, e])), [meet.events]);
 
-  // Event IDs in which `me`, a followed swimmer, or a followed club participates.
-  const followedEventIds = useMemo(() => {
-    const ids = new Set<string>();
-    const trackedSwimmerIds = new Set<string>();
-
-    if (follows.me) {
-      const me = findSwimmer(meet, follows.me);
-      if (me) trackedSwimmerIds.add(me.id);
-    }
-    for (const key of follows.swimmers) {
-      const swimmer = findSwimmer(meet, key);
-      if (swimmer) trackedSwimmerIds.add(swimmer.id);
-    }
-
+  const { followedEventIds, followedSwimmersByEvent } = useMemo(() => {
+    const followedEventIds = new Set<string>();
+    const followedSwimmersByEvent = new Map<string, Set<string>>();
+    const followedSwimmerIds = new Set(follows.swimmers.flatMap((key) => findSwimmer(meet, key)?.id ?? []));
+    const meId = follows.me ? findSwimmer(meet, follows.me)?.id : undefined;
     const followedClubs = new Set(follows.clubs);
-    if (trackedSwimmerIds.size === 0 && followedClubs.size === 0) return ids;
 
     for (const swim of meet.swims) {
-      if (trackedSwimmerIds.has(swim.swimmerId) || followedClubs.has(swim.club)) {
-        ids.add(swim.eventId);
+      const directlyFollowed = followedSwimmerIds.has(swim.swimmerId);
+      if (directlyFollowed || swim.swimmerId === meId || followedClubs.has(swim.club)) {
+        followedEventIds.add(swim.eventId);
+      }
+      if (directlyFollowed && swim.swimmerId !== meId && swim.status !== "WDR") {
+        const swimmers = followedSwimmersByEvent.get(swim.eventId) ?? new Set<string>();
+        swimmers.add(swim.swimmerId);
+        followedSwimmersByEvent.set(swim.eventId, swimmers);
       }
     }
-    return ids;
+    return { followedEventIds, followedSwimmersByEvent };
   }, [meet, follows]);
 
   const availableStrokes = useMemo(() => {
@@ -273,7 +269,13 @@ export function EventsView({ meet, clock, onOpenEvent, onOpenHeat }: Props) {
 
             <ol className="wk-list">
               {events.map((event) => (
-                <EventRow key={event.id} event={event} onOpenEvent={onOpenEvent} onOpenHeat={onOpenHeat} />
+                <EventRow
+                  key={event.id}
+                  event={event}
+                  followedCount={followedSwimmersByEvent.get(event.id)?.size ?? 0}
+                  onOpenEvent={onOpenEvent}
+                  onOpenHeat={onOpenHeat}
+                />
               ))}
             </ol>
           </section>
@@ -285,10 +287,12 @@ export function EventsView({ meet, clock, onOpenEvent, onOpenHeat }: Props) {
 
 function EventRow({
   event,
+  followedCount,
   onOpenEvent,
   onOpenHeat,
 }: {
   event: SessionEventSummary;
+  followedCount: number;
   onOpenEvent: (eventId: string) => void;
   onOpenHeat: (eventId: string, heatId: string) => void;
 }) {
@@ -315,9 +319,28 @@ function EventRow({
                 {event.heats.length === 1 ? "1 Lauf" : `${event.heats.length} Läufe`}
               </span>
             )}
+            {followedCount > 0 && (
+              <span className="tag wk-row__followed">
+                <BookmarkIcon />
+                <span aria-hidden="true">{followedCount} gefolgt</span>
+                <span className="visually-hidden">
+                  {followedCount === 1 ? "1 gefolgter Schwimmer" : `${followedCount} gefolgte Schwimmer`}
+                </span>
+              </span>
+            )}
           </span>
         </span>
-        <span className="wk-row__time mono">{event.daytime ?? "--:--"}</span>
+        <span className="wk-row__meta">
+          <span className="wk-row__time mono">{event.daytime ?? "--:--"}</span>
+          {isRunning && <span className="tag tag--live">Läuft</span>}
+          {isFinished && (
+            event.hasResults ? (
+              <span className="wk-row__results">Ergebnisse <span aria-hidden="true">›</span></span>
+            ) : (
+              <span className="wk-row__status">Beendet</span>
+            )
+          )}
+        </span>
       </button>
 
       {isRunning && event.heats.length > 0 && (
@@ -337,8 +360,6 @@ function EventRow({
           ))}
         </div>
       )}
-
-      {isFinished && <span className="visually-hidden">beendet</span>}
     </li>
   );
 }

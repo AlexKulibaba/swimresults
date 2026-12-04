@@ -72,6 +72,37 @@ describe("eventsBySession", () => {
     expect(wk3?.heats.map((h) => `${h.number}:${h.state}`)).toEqual(["1:scheduled"]);
   });
 
+  test("advertises results only once the event is finished and has more than entries or withdrawals", () => {
+    const entry = {
+      swimmerId: "s1",
+      eventId: "1",
+      club: "Test",
+      heatId: "h11",
+      lane: 1,
+      status: null,
+      entryTime: 6500,
+      swimTime: null,
+      reactionTime: null,
+      splits: [],
+      places: [],
+    };
+    const withSwims: Meet = {
+      ...meet,
+      swims: [
+        { ...entry, swimTime: 6400 },
+        { ...entry, eventId: "2", heatId: "h21", status: "WDR" },
+        { ...entry, eventId: "3", heatId: "h31", status: "DNS" },
+      ],
+    };
+    const resultsAt = (clock: string) =>
+      eventsBySession(withSwims, clock).flatMap(({ events }) => events.map(({ hasResults }) => hasResults));
+
+    expect(resultsAt("2026-11-12T08:59")).toEqual([false, false, false]);
+    expect(resultsAt("2026-11-12T09:04")).toEqual([false, false, false]);
+    expect(resultsAt("2026-11-12T09:10")).toEqual([true, false, false]);
+    expect(resultsAt("2026-11-12T15:01")).toEqual([true, false, true]);
+  });
+
   test("treats the last heat of a session as running during its start minute and finished after", () => {
     const during = eventsBySession(meet, "2026-11-12T15:00")[1]?.events[0];
     expect(during?.state).toBe("running");

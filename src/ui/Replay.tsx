@@ -21,36 +21,19 @@ function shiftClock(clock: MeetClock, deltaMinutes: number): MeetClock {
 interface DockProps {
   meet: Meet;
   replay: MeetClock | null;
-  onStart: () => void;
   onChange: (replay: MeetClock) => void;
   onEnd: () => void;
 }
 
 /**
- * Compact floating bottom-left replay menu, available on every screen.
- * When active, stays amber-accented with the active replay timestamp so it is never mistaken for live data.
+ * Floating bottom-left replay dock, visible ONLY when replay mode is active.
+ * Amber-accented with the active replay timestamp so simulated time is never mistaken for live data.
  */
-export function ReplayDock({ meet, replay, onStart, onChange, onEnd }: DockProps) {
-  const [open, setOpen] = useState(false);
+export function ReplayDock({ meet, replay, onChange, onEnd }: DockProps) {
+  const [open, setOpen] = useState(true);
   const days = [...new Set(meet.sessions.map((session) => session.date))].sort();
 
-  if (!replay) {
-    return (
-      <div className="replay-dock" aria-label="Wiederholung">
-        <button
-          type="button"
-          className="replay-dock__pill"
-          onClick={() => {
-            onStart();
-            setOpen(true);
-          }}
-        >
-          <span aria-hidden="true">↺</span>
-          <span>Wiederholung</span>
-        </button>
-      </div>
-    );
-  }
+  if (!replay) return null;
 
   const [date, time] = replay.split("T") as [string, string];
 

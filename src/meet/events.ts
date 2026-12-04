@@ -23,6 +23,8 @@ export interface SessionEventSummary {
   state: EventState;
   heats: HeatProgressItem[];
   finishedHeats: number;
+  /** Whether a finished event has a result visible in its heat list. */
+  hasResults: boolean;
 }
 
 export interface SessionEvents {
@@ -118,6 +120,13 @@ export function sessionHeatStates(meet: Meet, sessionNumber: number, clock: Meet
  * derived from the meet clock.
  */
 export function eventsBySession(meet: Meet, clock: MeetClock): SessionEvents[] {
+  const heatsWithResults = new Set<string>();
+  for (const swim of meet.swims) {
+    // Withdrawals can be known before the race and don't imply results were published.
+    if (swim.heatId && (swim.swimTime !== null || (swim.status !== null && swim.status !== "WDR"))) {
+      heatsWithResults.add(swim.heatId);
+    }
+  }
   const sessions = [...meet.sessions].sort(
     (a, b) => a.date.localeCompare(b.date) || a.number - b.number,
   );
@@ -153,6 +162,7 @@ export function eventsBySession(meet: Meet, clock: MeetClock): SessionEvents[] {
         state,
         heats,
         finishedHeats,
+        hasResults: state === "finished" && heats.some((heat) => heatsWithResults.has(heat.id)),
       };
     });
 
