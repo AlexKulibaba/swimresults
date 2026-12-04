@@ -155,11 +155,13 @@ export async function listWorldAquaticsCompetitions() {
 /**
  * Fetches (or incrementally refreshes) a World Aquatics competition snapshot.
  * Returns cached `MeetCacheEntry` with serialized JSON and ETag.
+ * `viewerRefresh` is a viewer asking for fresh data: it shortens the cache to the live TTL
+ * but never fetches upstream more often than that, however many viewers ask.
  */
-export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = false } = {}) {
+export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = false, viewerRefresh = false } = {}) {
   const existing = meetCache.get(competitionId);
   if (existing && !forceRefresh) {
-    const ttl = existing.isLive ? LIVE_MEET_TTL_MS : STATIC_MEET_TTL_MS;
+    const ttl = existing.isLive || viewerRefresh ? LIVE_MEET_TTL_MS : STATIC_MEET_TTL_MS;
     if (Date.now() - existing.fetchedAt < ttl) {
       return existing;
     }

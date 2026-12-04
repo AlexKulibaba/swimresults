@@ -25,6 +25,8 @@ final class MeetLibraryViewController: UITableViewController, UIDocumentPickerDe
   private var current: MeetEngine?
   private var attemptedRestore = false
   private var updates: LiveUpdates?
+  /// ETag of a snapshot just opened from the live list, so live updates don't fetch it again.
+  private var openedETag: String?
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
     updates?.stop()
@@ -75,18 +77,22 @@ final class MeetLibraryViewController: UITableViewController, UIDocumentPickerDe
     updates?.stop()
     updates = nil
     let viewer = MeetTabBarController(engine: engine)
+    let etag = openedETag
+    openedETag = nil
     if let id = engine.competitionID,
       let base = URL(string: UserDefaults.standard.string(forKey: "liveBackendBaseURL") ?? ""),
       base.scheme == "https", base.host != nil
     {
-      viewer.setPrompt("Provisional · World Aquatics")
-      updates = LiveUpdates(endpoint: base.appendingPathComponent("api/world-aquatics/\(id)")) {
-        [weak self, weak viewer] data in
-        guard let self, let viewer else { return }
-        let candidate = try self.library.open(data)
-        engine.adopt(candidate)
-        viewer.refreshSnapshot()
-      }
+      let library = self.library
+      updates = LiveUpdates(
+        endpoint: base.appendingPathComponent("api/world-aquatics/\(id)"), etag: etag,
+        decode: { try library.open($0) },
+        apply: { [weak viewer] candidate in
+          engine.adopt(candidate)
+          viewer?.refreshSnapshot()
+        },
+        onState: { [weak viewer] state in viewer?.setLiveState(state) })
+      viewer.setLiveState(.connecting)
       updates?.start()
     }
     navigationController.present(viewer, animated: true)
@@ -124,8 +130,9 @@ final class MeetLibraryViewController: UITableViewController, UIDocumentPickerDe
       picker.delegate = self
       present(picker, animated: true)
     case 1:
-      let live = LiveLibraryController { [weak self] data, _ in
+      let live = LiveLibraryController { [weak self] data, etag in
         guard let self else { return }
+        self.openedETag = etag
         self.load { try self.library.open(data) }
       }
       navigationController?.pushViewController(live, animated: true)

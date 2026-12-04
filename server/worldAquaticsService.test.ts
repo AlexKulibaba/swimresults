@@ -102,4 +102,13 @@ describe("shared World Aquatics polling", () => {
     expect(inbox).toHaveLength(2);
     expect(inbox[1]!.etag).not.toBe(inbox[0]!.etag);
   });
+
+  it("lets viewer refreshes reach upstream at most once per live TTL", async () => {
+    await getWorldAquaticsSnapshot(competitionId, { viewerRefresh: true });
+    const before = upstream.requests;
+    await Promise.all(
+      Array.from({ length: 100 }, () => getWorldAquaticsSnapshot(competitionId, { viewerRefresh: true })),
+    );
+    expect(upstream.requests).toBe(before);
+  });
 });

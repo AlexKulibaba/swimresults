@@ -107,9 +107,13 @@ final class HeatDetailController: UITableViewController {
     let date = Self.iso.date(from: event["date"] as? String ?? "").map(Self.german.string(from:))
     let info = [date, "Abschnitt \(event["session"] ?? "–")", (heat["daytime"] as? String).map { "ca. \($0) Uhr" }]
       .compactMap { $0 }.joined(separator: " · ")
+    let kickerLabel = DS.label(kicker, style: .caption1, weight: .bold, color: heatState == "running" ? DS.Color.live.ink : DS.Color.inkSecondary)
+    // Live results may still be corrected until World Aquatics marks the heat official.
+    let kickerRow = heat["resultStatus"] as? String == "provisional"
+      ? DS.stack([kickerLabel, DS.badge("Vorläufig", tone: .amber), UIView()], horizontal: true, spacing: 8)
+      : kickerLabel
     let hero = DS.stack([
-      DS.label(kicker, style: .caption1, weight: .bold, color: heatState == "running" ? DS.Color.live.ink : DS.Color.inkSecondary),
-      heading, DS.label(info, style: .footnote, color: .secondaryLabel),
+      kickerRow, heading, DS.label(info, style: .footnote, color: .secondaryLabel),
     ], spacing: 7)
     hero.isLayoutMarginsRelativeArrangement = true
     hero.directionalLayoutMargins = .init(top: 14, leading: 14, bottom: 14, trailing: 14)

@@ -131,7 +131,7 @@ export async function handleApiRequest(req, res) {
     }
     try {
       const force = url.searchParams.get("refresh") === "1";
-      const entry = await getWorldAquaticsSnapshot(id, { forceRefresh: force });
+      const entry = await getWorldAquaticsSnapshot(id, { viewerRefresh: force });
       if (req.headers["if-none-match"] === entry.etag && !force) {
         res.writeHead(304, {
           ETag: entry.etag,

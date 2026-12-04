@@ -54,8 +54,10 @@ private enum MeetTab: Int, CaseIterable {
   }
 }
 
-final class MeetTabBarController: UITabBarController {
+final class MeetTabBarController: UITabBarController, UINavigationControllerDelegate {
   private let engine: MeetEngine
+  /// Live connection line shown above every screen of a live meet; nil for meet files.
+  private var prompt: String?
   private var pages: [MeetViewController] = []
   fileprivate private(set) var replayDate: Date?
   private let formatter: DateFormatter = {
@@ -75,6 +77,7 @@ final class MeetTabBarController: UITabBarController {
     pages = MeetTab.allCases.map { MeetViewController(engine: engine, tab: $0, tabs: self) }
     viewControllers = pages.map { page in
       let navigation = UINavigationController(rootViewController: page)
+      navigation.delegate = self
       navigation.tabBarItem = UITabBarItem(
         title: page.section.title, image: UIImage(systemName: page.section.symbol),
         tag: page.section.rawValue)
@@ -84,8 +87,24 @@ final class MeetTabBarController: UITabBarController {
 
   required init?(coder: NSCoder) { fatalError() }
 
-  func setPrompt(_ prompt: String) {
-    for page in pages { page.navigationItem.prompt = prompt }
+  func setLiveState(_ state: LiveUpdates.State) {
+    switch state {
+    case .connecting: prompt = "Live · verbinde …"
+    case .live: prompt = "Live · Ergebnisse vorläufig bis offiziell"
+    case .stale(let since):
+      let time = since.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) }
+      prompt = "Offline · " + (time.map { "Stand \($0)" } ?? "letzter bekannter Stand")
+    }
+    for case let navigation as UINavigationController in viewControllers ?? [] {
+      for controller in navigation.viewControllers { controller.navigationItem.prompt = prompt }
+    }
+  }
+
+  func navigationController(
+    _ navigationController: UINavigationController, willShow viewController: UIViewController,
+    animated: Bool
+  ) {
+    viewController.navigationItem.prompt = prompt
   }
 
   func refreshSnapshot() {

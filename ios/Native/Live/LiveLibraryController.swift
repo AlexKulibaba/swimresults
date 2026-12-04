@@ -1,15 +1,12 @@
 import UIKit
 
 /// Native discovery for an explicitly supplied compatible live-backend HTTPS base URL.
-/// Snapshot data stays on-device and is labeled provisional.
+/// Opening a competition fetches one snapshot; live updates take over from there.
 final class LiveLibraryController: UITableViewController {
-  private let onOpen: (Data, String) -> Void
+  private let onOpen: (Data, String?) -> Void
   private let defaultsKey = "liveBackendBaseURL"
   private var baseURL: URL?
   private var competitions: [Competition] = []
-  private var selected: Competition?
-  private var etag: String?
-  private var timer: Timer?
   private var loading = false
 
   private struct Competition: Decodable {
@@ -22,7 +19,8 @@ final class LiveLibraryController: UITableViewController {
     let status: String
   }
 
-  init(onOpen: @escaping (Data, String) -> Void) {
+  /// `onOpen` receives the snapshot and its ETag.
+  init(onOpen: @escaping (Data, String?) -> Void) {
     self.onOpen = onOpen
     super.init(style: .insetGrouped)
     title = "Live-Wettkämpfe"
@@ -45,15 +43,6 @@ final class LiveLibraryController: UITableViewController {
     if baseURL != nil { loadCompetitions() }
   }
 
-  override func viewWillAppear(_ animated: Bool) {
-    super.viewWillAppear(animated)
-    if selected != nil { startRefreshTimer() }
-  }
-  override func viewWillDisappear(_ animated: Bool) {
-    super.viewWillDisappear(animated)
-    stopRefreshTimer()
-  }
-
   @objc private func editServer() {
     let alert = UIAlertController(
       title: "Live-Backend", message: "HTTPS-Basisadresse des kompatiblen Backends",
@@ -72,8 +61,6 @@ final class LiveLibraryController: UITableViewController {
         }
         self.baseURL = url
         UserDefaults.standard.set(url.absoluteString, forKey: self.defaultsKey)
-        self.selected = nil
-        self.stopRefreshTimer()
         self.loadCompetitions()
       })
     present(alert, animated: true)
@@ -108,7 +95,9 @@ final class LiveLibraryController: UITableViewController {
           return
         }
         do {
-          self.competitions = try JSONDecoder().decode([Competition].self, from: data)
+          // Live meets first; the backend lists the rest newest first.
+          let all = try JSONDecoder().decode([Competition].self, from: data)
+          self.competitions = all.filter { $0.status == "live" } + all.filter { $0.status != "live" }
           self.tableView.backgroundView = self.competitions.isEmpty ? UILabel() : nil
           self.showMessage(self.competitions.isEmpty ? "Keine Live-Wettkämpfe verfügbar" : nil)
           self.tableView.reloadData()
@@ -136,28 +125,12 @@ final class LiveLibraryController: UITableViewController {
   }
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    selected = competitions[indexPath.row]
-    etag = nil
-    fetchSnapshot(force: true)
-    startRefreshTimer()
+    fetchSnapshot(competitions[indexPath.row])
   }
-  private func startRefreshTimer() {
-    stopRefreshTimer()
-    guard isViewLoaded, view.window != nil, selected != nil else { return }
-    timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-      self?.fetchSnapshot(force: false)
-    }
-  }
-  private func stopRefreshTimer() {
-    timer?.invalidate()
-    timer = nil
-  }
-  private func fetchSnapshot(force: Bool) {
-    guard !loading, let item = selected, var url = endpoint(String(item.id)) else { return }
-    if force { url.append(queryItems: [URLQueryItem(name: "refresh", value: "1")]) }
+  private func fetchSnapshot(_ item: Competition) {
+    guard !loading, let url = endpoint(String(item.id)) else { return }
     var request = URLRequest(url: url)
     request.timeoutInterval = 30
-    if !force, let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
     loading = true
     URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
       DispatchQueue.main.async {
@@ -167,14 +140,12 @@ final class LiveLibraryController: UITableViewController {
           self.presentError(error?.localizedDescription ?? "Live-Update fehlgeschlagen")
           return
         }
-        if response.statusCode == 304 { return }
         guard (200..<300).contains(response.statusCode), let data else {
           self.presentError(
             "Live-Snapshot konnte nicht geladen werden (HTTP \(response.statusCode))")
           return
         }
-        self.etag = response.value(forHTTPHeaderField: "ETag")
-        self.onOpen(data, "VORLÄUFIG · \(item.name)")
+        self.onOpen(data, response.value(forHTTPHeaderField: "ETag"))
       }
     }.resume()
   }

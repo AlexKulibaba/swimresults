@@ -204,7 +204,8 @@ private final class OverviewHeatCell: UITableViewCell {
                            color: running ? DS.Color.live.ink : finished ? DS.Color.inkMuted : DS.Color.inkSecondary)
     let lanes = heat["lanes"] as? [Fields] ?? []
     let followedCount = lanes.filter { lane in let swimmer = lane["swimmer"] as? Fields ?? [:]; return lane["status"] as? String != "WDR" && isFollowed(swimmer) }.count
-    let titleRow = DS.stack([title, DS.stack([status] + (followedCount > 0 ? [DS.badge("◈ \(followedCount)", tone: .blue, mono: true)] : []) + [UIView()], horizontal: true, spacing: 8)], spacing: 3)
+    let provisional = heat["resultStatus"] as? String == "provisional" ? [DS.badge("Vorläufig", tone: .amber)] : []
+    let titleRow = DS.stack([title, DS.stack([status] + provisional + (followedCount > 0 ? [DS.badge("◈ \(followedCount)", tone: .blue, mono: true)] : []) + [UIView()], horizontal: true, spacing: 8)], spacing: 3)
     header.addArrangedSubview(titleRow)
     header.addArrangedSubview(DS.label(meta, style: .caption1, weight: .semibold, color: finished ? .tertiaryLabel : .secondaryLabel))
     card.addArrangedSubview(header)
