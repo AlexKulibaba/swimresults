@@ -18,6 +18,7 @@ targets:
     info:
       path: NativeInfo.plist
       properties:
+        UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:
