@@ -104,8 +104,27 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
         row["swimTime"] = finished ? r.swimTime : nil
         row["status"] = finished || r.status == "WDR" ? r.status : nil
       }
-      row["places"] =
-        !possible && r.status == nil && over && (currentTiming == nil || finished) ? r.places.map(fields) : []
+      var places: [Projection] = []
+      if !possible && r.status == nil && over && (currentTiming == nil || finished) {
+        places = r.places.map(fields)
+        if currentTiming != nil && r.swimTime != nil && !places.isEmpty {
+          // Match the timed participants in Gesamtergebnis. At this point all event heats are visible.
+          let heatIDs = Set(candidate.heats.map(\.id))
+          let swimmerIDs = Set(m.swimmers.map(\.id))
+          let finishers = m.swims.filter {
+            $0.eventId == candidate.id && $0.status == nil && $0.swimTime != nil
+              && $0.heatId.map(heatIDs.contains) == true && swimmerIDs.contains($0.swimmerId)
+          }
+          for (index, place) in r.places.enumerated() {
+            let total = EventResultRanking.isOpen(place.group) ? finishers.count : finishers.count { swim in
+              swim.places.contains { $0.group == place.group && $0.place > 0 }
+            }
+            // Some snapshots have incomplete classifications. Do not invent a denominator.
+            if place.place > 0 && place.place <= total { places[index]["of"] = total }
+          }
+        }
+      }
+      row["places"] = places
       if includePerson { row["swimmer"] = fields(person) }
       rows.append(row)
     }

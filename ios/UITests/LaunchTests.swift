@@ -56,16 +56,37 @@ final class LaunchTests: XCTestCase {
         XCTAssertEqual(start.value as? String, "Eingeklappt")
         start.tap()
         XCTAssertEqual(start.value as? String, "Ausgeklappt")
-        let section = app.staticTexts["swim-drawer-section"].firstMatch
-        XCTAssertTrue(section.exists)
-        XCTAssertTrue(section.label.hasPrefix("Abschnitt "))
+        let entry = app.staticTexts["swim-progression-entry"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.label.hasPrefix("Meldung"))
+        XCTAssertFalse(app.staticTexts["swim-drawer-section"].exists)
         XCTAssertFalse(start.label.contains("·"))
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "Meine Starts – expanded drawer"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+
+        let scope = app.buttons["swim-progression-scope"].firstMatch
+        if scope.exists {
+            let openEntry = entry.label
+            XCTAssertEqual(scope.value as? String, "Offen")
+            scope.tap()
+            let ageGroup = scope.value as? String
+            XCTAssertNotNil(ageGroup)
+            XCTAssertNotEqual(ageGroup, "Offen")
+            if openEntry.hasSuffix(", Offen") {
+                XCTAssertTrue(entry.label.hasSuffix(", \(ageGroup ?? "")"))
+            }
+            start.tap()
+            XCTAssertFalse(entry.exists)
+            start.tap()
+            XCTAssertEqual(scope.value as? String, ageGroup)
+            scope.tap()
+            XCTAssertEqual(scope.value as? String, "Offen")
+            XCTAssertEqual(entry.label, openEntry)
+        }
         start.tap()
-        XCTAssertFalse(section.exists)
+        XCTAssertFalse(entry.exists)
 
         let avatar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Profil:")).firstMatch
         avatar.tap()

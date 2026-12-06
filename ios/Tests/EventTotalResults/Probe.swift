@@ -122,6 +122,7 @@ import Foundation
     finalSwim.eventId = final.id
     finalSwim.heatId = final.heats[0].id
     finalSwim.lane = 4
+    finalSwim.places = finalSwim.places.map { Place(group: $0.group, place: 1) }
     qualificationMeet.swims.append(finalSwim)
     func expectHiddenTotalResults(_ event: MeetEvent, _ clock: String, in snapshot: Meet) {
       let result = query(event, clock, in: snapshot)
@@ -182,6 +183,17 @@ import Foundation
     precondition(completedProgression.compactMap { $0["round"] as? String } == ["PRE", "FIN"])
     precondition(completedProgression.allSatisfy { $0["swimTime"] as? Int == 6512 && places($0).count == 3 })
     precondition(completedProgression.map { $0["awardsMedals"] as? Bool } == [false, true])
+    precondition(places(completedProgression[0]).compactMap { $0["of"] as? Int } == [3, 2, 2],
+                 "Open aliases share all valid finishers; published scopes count only ranked members")
+    precondition(places(completedProgression[1]).compactMap { $0["of"] as? Int } == [1, 1, 1],
+                 "The finale counts only finale participants")
+    precondition(places(finalStart("09:16")).compactMap { $0["of"] as? Int } == [1, 1, 1])
+    precondition(places(finalStart("09:16", replaySafe: false)) as? [[String: AnyHashable]]
+      == finalSwim.places.map { ["group": $0.group, "place": $0.place] }, "Legacy places must not gain totals")
+    let completedDQ = profileStart(["s4", day + "09:10", false])
+    precondition(completedDQ["status"] as? String == "DQ" && places(completedDQ).isEmpty)
+    let liveStart = profileStart(["s1", day + "09:10", true])
+    precondition(places(liveStart).compactMap { $0["of"] as? Int } == [3, 2, 2])
 
     var undated = qualificationMeet
     undated.sessions[0].daytime = nil

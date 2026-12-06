@@ -35,7 +35,8 @@ final class MeetStartsView: UIStackView {
   private var finalsOnly = false
   private var swimmerID: String?
   private var expanded: String?
-  private var rows: [String: (trigger: UIButton, group: UIStackView, body: UIView)] = [:]
+  private var rows: [String: (trigger: UIButton, body: UIView)] = [:]
+  private var ageGroupRows: Set<String> = []
   private static let clockFormat = formatter("yyyy-MM-dd'T'HH:mm", locale: "en_US_POSIX")
   private static let dateFormat = formatter("yyyy-MM-dd", locale: "en_US_POSIX")
   private static let dayFormat = formatter("EEE, dd.MM.", locale: "de_DE")
@@ -362,7 +363,6 @@ final class MeetStartsView: UIStackView {
       addRail(filterButtons, identifier: "followed-view-filters", height: 28)
     }
 
-    let direct = Set(swimmers.compactMap { $0["id"] as? String })
     let showNames: Bool = {
       if case .swimmer = followScope { return false }
       if clubSwimmerFilter != nil { return false }
@@ -379,7 +379,7 @@ final class MeetStartsView: UIStackView {
           cap = badge(swim, now: now)
         }
         return row(swim, badge: cap, swimmerID: id, showClub: false,
-                   showSwimmerName: showNames, profileTarget: person, showEntryRank: direct.contains(id), feed: feed)
+                   showSwimmerName: showNames, profileTarget: person, feed: feed)
       }
     }
 
@@ -539,7 +539,7 @@ final class MeetStartsView: UIStackView {
     }
 
     addDays(visible) { swim in
-      self.row(swim, badge: self.badge(swim, now: now), swimmerID: id, showClub: showClub, showEntryRank: true)
+      self.row(swim, badge: self.badge(swim, now: now), swimmerID: id, showClub: showClub)
     }
   }
 
@@ -691,7 +691,7 @@ final class MeetStartsView: UIStackView {
           cap = badge(swim, now: now)
         }
         return row(swim, badge: cap, swimmerID: id, showClub: false,
-                   showSwimmerName: showNames, profileTarget: person, showEntryRank: false, feed: feed)
+                   showSwimmerName: showNames, profileTarget: person, feed: feed)
       }
     }
 
@@ -803,7 +803,7 @@ final class MeetStartsView: UIStackView {
       if let place = (swim["places"] as? [Projection])?.first, let rank = place["place"] as? Int {
         let medals = swim["awardsMedals"] as? Bool == true
         let tier = PlacementTier(place: rank, awardsMedals: medals)
-        return Badge(value: "\(rank)", unit: medals ? shortPlacementGroup(place["group"] as? String ?? "") : "Seed",
+        return Badge(value: "\(rank)", unit: medals ? shortPlacementGroup(place["group"] as? String ?? "") : "Platz",
                      color: tier.numeralColor, unitColor: tier.scopeColor,
                      fill: .tertiarySystemFill, tier: tier)
       }
@@ -813,7 +813,7 @@ final class MeetStartsView: UIStackView {
       let estimate = swim["qualificationEstimate"] as? Projection
       if let seed = estimate?["seedRank"] as? Int, let cutoff = estimate?["cutoffRank"] as? Int {
         let inRange = seed >= (estimate?["minRank"] as? Int ?? 1) && seed <= cutoff
-        return Badge(value: "\(seed)/\(cutoff)", unit: "Seed", color: inRange ? .systemBlue : .secondaryLabel)
+        return Badge(value: "\(seed)/\(cutoff)", unit: "Platz", color: inRange ? .systemBlue : .secondaryLabel)
       }
       return Badge(value: "?", unit: "Quali", color: .secondaryLabel)
     }
@@ -833,8 +833,7 @@ final class MeetStartsView: UIStackView {
   }
 
   private func row(_ swim: Projection, badge: Badge?, swimmerID: String, showClub: Bool,
-                   showSwimmerName: Bool = false, profileTarget: Projection? = nil,
-                   showEntryRank: Bool = true, feed: String? = nil) -> UIView {
+                   showSwimmerName: Bool = false, profileTarget: Projection? = nil, feed: String? = nil) -> UIView {
     let next = swim["phase"] as? String == "next"
     let possible = swim["ifQualified"] as? Bool == true
     let final = swim["round"] as? String == "FIN"
@@ -988,7 +987,7 @@ final class MeetStartsView: UIStackView {
     trigger.accessibilityIdentifier = feed.map { "followed-\($0)-\(swimmerID)-\(event)" } ?? "my-start-\(event)"
     trigger.accessibilityLabel = [displayedSwimmer.map(nameOf), displayEvent, eventNumber, roundText,
                                   startTime(swim), heatLane,
-                                  badge.map { "\($0.value) \($0.unit)" }, times.accessibilityLabel]
+                                  badge.map { $0.unit == "Meld." ? "Vorlaufplatz \($0.value)" : "\($0.value) \($0.unit)" }, times.accessibilityLabel]
       .compactMap { $0 }.joined(separator: ", ")
     trigger.addSubview(content)
     content.isUserInteractionEnabled = false
@@ -999,15 +998,16 @@ final class MeetStartsView: UIStackView {
       content.topAnchor.constraint(equalTo: trigger.topAnchor),
       content.bottomAnchor.constraint(equalTo: trigger.bottomAnchor),
     ])
-    let group = stack([trigger])
-    let body = details(swim, swimmerID: swimmerID, showClub: showClub, profileTarget: profileTarget,
-                       showEntryRank: showEntryRank)
     let id = feed.map { "\($0):\(swimmerID):\(key(swim))" } ?? key(swim)
-    rows[id] = (trigger, group, body)
+    let body = details(swim, swimmerID: swimmerID, showClub: showClub, profileTarget: profileTarget,
+                       scopeID: "\(swimmerID):\(id)")
+    let group = stack([trigger, body])
+    rows[id] = (trigger, body)
     setExpanded(id, expanded == id)
     trigger.addAction(UIAction { [weak self] _ in
       guard let self else { return }
       let previous = expanded
+      self.superview?.layoutIfNeeded()
       let resize = {
         if let previous { self.setExpanded(previous, false) }
         self.expanded = previous == id ? nil : id
@@ -1025,9 +1025,9 @@ final class MeetStartsView: UIStackView {
   }
 
   private func setExpanded(_ id: String, _ open: Bool) {
-    guard let (trigger, group, body) = rows[id] else { return }
-    if open { group.addArrangedSubview(body) }
-    else { body.removeFromSuperview() }
+    guard let (trigger, body) = rows[id] else { return }
+    body.isHidden = !open
+    body.alpha = open ? 1 : 0
     trigger.accessibilityValue = open ? "Ausgeklappt" : "Eingeklappt"
     if open { trigger.accessibilityTraits.insert(.selected) }
     else { trigger.accessibilityTraits.remove(.selected) }
@@ -1074,111 +1074,116 @@ final class MeetStartsView: UIStackView {
   }
 
   private func details(_ swim: Projection, swimmerID: String, showClub: Bool, profileTarget: Projection?,
-                       showEntryRank: Bool) -> UIView {
+                       scopeID: String) -> UIView {
     let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     let progression = swim["progression"] as? [Projection] ?? [swim]
     let entry = progression.first { $0["ifQualified"] as? Bool != true } ?? swim
     let entryTime = entry["entryTime"] as? Int
     let possible = swim["ifQualified"] as? Bool == true
-    let section = DS.label("Abschnitt \(swim["session"] ?? "–")", style: .caption1, weight: .semibold,
-                           color: DS.Color.inkSecondary, mono: true)
-    section.accessibilityIdentifier = "swim-drawer-section"
-    var metadata: [UIView] = [section]
+    var content: [UIView] = []
     if showClub, let club = swim["club"] as? String, !club.isEmpty {
       let label = DS.label(club, style: .caption1, color: DS.Color.inkSecondary)
       label.accessibilityLabel = "Verein \(club)"
-      metadata.append(label)
+      content.append(label)
     }
-    let context = stack(metadata + (large ? [] : [UIView()]), axis: large ? .vertical : .horizontal, spacing: large ? 2 : 12)
-    section.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    let entryRanks = entry["entryRank"] as? Projection
+    let yearRank = entryRanks?["jahrgang"] as? Projection
+    let groupNames = progression.flatMap { $0["places"] as? [Projection] ?? [] }
+      .compactMap { $0["group"] as? String }.filter { !EventResultRanking.isOpen($0) }
+    let ageGroup = groupNames.first
+    let year = yearRank?["jahrgang"] as? Int
+    let ageTitle = ageGroup.map(shortPlacementGroup) ?? year.map { String(format: "Jg. %02d", $0 % 100) }
+    let openTitle = EventResultRanking.open
+    var useAgeGroup = ageTitle != nil && ageGroupRows.contains(scopeID)
 
     let table = stack([], spacing: 5)
+    var deltaTrack: UIView?
     var timeTrack: UIView?
     var placeTrack: UIView?
-    func addRow(_ stage: String, identifier: String, time: String?, emphasis: Bool = false,
+    var updatePlacements: [(Bool) -> Void] = []
+    typealias Placement = (text: String, description: String)
+    func addRow(_ stage: String, identifier: String, time: String?, current: Bool = false, swum: Bool = false,
                 status: String? = nil, delta: (text: String, isFaster: Bool, isSlower: Bool)? = nil,
-                rank: String? = nil, rankDescription: String? = nil, places: [Projection] = [], medals: Bool = false) {
-      let stageLabel = DS.label(stage, style: .footnote, weight: emphasis ? .semibold : .medium, lines: large ? 0 : 1)
+                open: Placement? = nil, age: Placement? = nil) {
+      let stageLabel = DS.label(stage, style: .footnote, weight: current ? .semibold : .medium, lines: large ? 0 : 1)
       if !large {
         stageLabel.adjustsFontSizeToFitWidth = true
         stageLabel.minimumScaleFactor = 0.8
+        stageLabel.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
       }
-      let timeViews: [UIView] = time.map {
-        let label = DS.label($0, style: .footnote, weight: emphasis ? .bold : .medium,
-                             color: emphasis ? DS.Color.inkPrimary : DS.Color.inkSecondary, mono: true, lines: large ? 0 : 1)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return [label]
-      } ?? []
-      let deltaViews = delta.map { [DS.resultDeltaBadge($0.text, favorable: $0.isFaster ? true : ($0.isSlower ? false : nil))] } ?? []
-      let timing = stack([], spacing: 2)
-      if large {
-        timing.alignment = .leading
-        for view in timeViews + deltaViews { timing.addArrangedSubview(view) }
-      } else if !timeViews.isEmpty {
-        // Put the pill before the time so all times align at the trailing edge of the column.
-        let inline = stack(deltaViews + timeViews, axis: .horizontal, spacing: 4)
-        inline.alignment = .center
-        timing.alignment = .trailing
-        timing.addArrangedSubview(inline)
+      let recordSlot = UIView()
+      recordSlot.widthAnchor.constraint(equalToConstant: 30).isActive = true
+      let timeLabel = DS.label(time ?? "", style: .footnote, weight: .medium,
+                               color: current || swum ? DS.Color.inkPrimary : DS.Color.inkSecondary,
+                               mono: true, lines: large ? 0 : 1)
+      timeLabel.textAlignment = .right
+      let deltaText = delta?.text.replacingOccurrences(of: " s", with: "") ?? ""
+      let deltaColor = delta?.isFaster == true ? DS.Color.positive.ink
+        : (delta?.isSlower == true ? DS.Color.danger.ink : DS.Color.inkSecondary)
+      let deltaLabel = DS.label(deltaText, style: .caption2, color: deltaColor, mono: true, lines: large ? 0 : 1)
+      deltaLabel.textAlignment = .right
+      let timing = stack([recordSlot, timeLabel, deltaLabel], axis: .horizontal, spacing: 4)
+      timing.alignment = .firstBaseline
+      for label in [timeLabel, deltaLabel] {
+        label.setContentCompressionResistancePriority(large ? .defaultHigh : .required, for: .horizontal)
       }
-      let placement = stack([], spacing: 2)
-      placement.alignment = large ? .leading : .trailing
-      var placementDescription = rankDescription
-      if let rank {
-        let label = DS.label(rank, style: .caption1, weight: .semibold, color: DS.Color.inkSecondary, mono: true)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        placement.addArrangedSubview(label)
-      } else if let status {
+
+      let placement = stack([], spacing: 0)
+      placement.alignment = .trailing
+      let rankLabel = DS.label("", style: .caption1, weight: .semibold, color: DS.Color.inkSecondary, mono: true)
+      rankLabel.textAlignment = .right
+      let statusDescription = status.map {
+        ["DQ": "Disqualifiziert", "DNS": "Nicht angetreten", "WDR": "Abgemeldet", "DNF": "Nicht beendet"][$0] ?? $0
+      }
+      if let status {
         placement.addArrangedSubview(DS.badge(status, tone: .red, mono: true))
-        placementDescription = ["DQ": "Disqualifiziert", "DNS": "Nicht angetreten", "WDR": "Abgemeldet",
-                                "DNF": "Nicht beendet"][status] ?? status
       } else {
-        var descriptions: [String] = []
-        for place in places {
-          guard let number = place["place"] as? Int else { continue }
-          let group = place["group"] as? String ?? ""
-          placement.addArrangedSubview(PlacementSplitBadgeView(place: number, group: group, awardsMedals: medals, compact: true))
-          descriptions.append("Platz \(number) \(group)")
-        }
-        if !descriptions.isEmpty { placementDescription = descriptions.joined(separator: ", ") }
+        // Reserve room for either scope so toggling never moves the timing rail.
+        rankLabel.text = open?.text
+        let openWidth = rankLabel.intrinsicContentSize.width
+        rankLabel.text = age?.text
+        rankLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: max(0, openWidth, rankLabel.intrinsicContentSize.width)).isActive = true
+        placement.addArrangedSubview(rankLabel)
       }
-      let row: UIStackView
-      if large {
-        row = stack([stageLabel] + (timing.arrangedSubviews.isEmpty ? [] : [timing])
-                    + (placement.arrangedSubviews.isEmpty ? [] : [placement]), spacing: 3)
-      } else {
-        row = stack([stageLabel, timing, placement], axis: .horizontal, spacing: 8)
-        row.alignment = .top
-      }
+      let row = large ? stack([stageLabel, timing, placement], spacing: 3)
+        : stack([stageLabel, timing, placement], axis: .horizontal, spacing: 6)
+      if !large { row.alignment = .center }
       row.isAccessibilityElement = true
       row.accessibilityTraits = .staticText
       row.accessibilityIdentifier = identifier
-      row.accessibilityLabel = [stage, time, delta.map { "Zur Meldezeit \($0.text)" }, placementDescription]
-        .compactMap { $0 }.joined(separator: ", ")
+      let updatePlacement: (Bool) -> Void = { useAgeGroup in
+        let rank = useAgeGroup ? age : open
+        rankLabel.text = rank?.text
+        row.accessibilityLabel = [stage, time, delta.map { "Zur Meldezeit \($0.text)" }, statusDescription ?? rank?.description]
+          .compactMap { $0 }.joined(separator: ", ")
+      }
+      updatePlacement(useAgeGroup)
+      updatePlacements.append(updatePlacement)
       table.addArrangedSubview(row)
+      if let track = deltaTrack { deltaLabel.widthAnchor.constraint(equalTo: track.widthAnchor).isActive = true }
+      if let track = timeTrack { timeLabel.widthAnchor.constraint(equalTo: track.widthAnchor).isActive = true }
+      deltaTrack = deltaLabel
+      timeTrack = timeLabel
       if !large {
-        if let timeTrack { timing.widthAnchor.constraint(equalTo: timeTrack.widthAnchor).isActive = true }
-        if let placeTrack { placement.widthAnchor.constraint(equalTo: placeTrack.widthAnchor).isActive = true }
-        timeTrack = timing
+        if let track = placeTrack { placement.widthAnchor.constraint(equalTo: track.widthAnchor).isActive = true }
         placeTrack = placement
       }
     }
 
-    var rank: String?
-    var rankDescription: String?
+    func entryPlacement(_ group: Projection?, scope: String) -> Placement? {
+      guard let number = group?["rank"] as? Int, let count = group?["of"] as? Int else { return nil }
+      return ("\(number) / \(count)", "Meldeliste, Rang \(number) von \(count), \(scope)")
+    }
+    var openEntry = entryPlacement(entryRanks?["overall"] as? Projection, scope: openTitle)
+    var ageEntry = entryPlacement(yearRank, scope: ageTitle ?? "")
     if possible, let estimate = swim["qualificationEstimate"] as? Projection,
-       let seed = estimate["seedRank"] as? Int, let cutoff = estimate["cutoffRank"] as? Int {
-      rank = "Seed \(seed) / \(cutoff)"
-      rankDescription = "Meldesetzplatz \(seed), Qualifikationsgrenze \(cutoff)"
-    } else if let ranks = entry["entryRank"] as? Projection,
-              let group = (showEntryRank ? ranks["jahrgang"] as? Projection : nil) ?? ranks["overall"] as? Projection,
-              let number = group["rank"] as? Int, let count = group["of"] as? Int {
-      let year = group["jahrgang"] as? Int
-      rank = "\(year == nil ? "#" : "Jg. ")\(number) / \(count)"
-      rankDescription = "Meldeliste, Rang \(number) von \(count)" + (year.map { " im Jahrgang \($0)" } ?? " gesamt")
+       let rank = estimate["seedRank"] as? Int, let cutoff = estimate["cutoffRank"] as? Int {
+      openEntry = ("Quali \(rank) / \(cutoff)", "Vorlaufplatz \(rank), Qualifikationsgrenze \(cutoff)")
+      ageEntry = openEntry
     }
     addRow("Meldung", identifier: "swim-progression-entry", time: DisplayFormat.time(entryTime),
-           rank: rank, rankDescription: rankDescription)
+           open: openEntry, age: ageEntry)
     for round in progression {
       let current = key(round) == key(swim)
       let code = status(round)
@@ -1192,11 +1197,57 @@ final class MeetStartsView: UIStackView {
       } else {
         time = round["ifQualified"] as? Bool == true ? "ca. Quali" : startTime(round)
       }
+      let places = round["places"] as? [Projection] ?? []
+      func placement(where matches: (String) -> Bool) -> Placement? {
+        for place in places {
+          guard let group = place["group"] as? String, matches(group),
+                let number = place["place"] as? Int, let count = place["of"] as? Int else { continue }
+          return ("\(number) / \(count)", "Platz \(number) von \(count), \(group)")
+        }
+        return nil
+      }
       addRow(roundLabel(round), identifier: "swim-progression-round-\(round["eventId"] ?? "")", time: time,
-             emphasis: current, status: code, delta: delta, places: round["places"] as? [Projection] ?? [],
-             medals: round["awardsMedals"] as? Bool == true)
+             current: current, swum: result != nil, status: code, delta: delta,
+             open: placement(where: EventResultRanking.isOpen) ?? placement { _ in true },
+             age: placement { group in
+               if let ageGroup, group == ageGroup { return true }
+               guard !EventResultRanking.isOpen(group) else { return false }
+               if let year, let groupYear = progressionYear(group) { return year % 100 == groupYear % 100 }
+               return true
+             })
     }
-    var content: [UIView] = [context, table]
+    if let ageTitle {
+      var config = UIButton.Configuration.plain()
+      config.image = UIImage(systemName: "chevron.up.chevron.down",
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 8, weight: .medium))
+      config.imagePlacement = .trailing
+      config.imagePadding = 3
+      config.contentInsets = .zero
+      config.baseForegroundColor = DS.Color.inkSecondary
+      let scope = UIButton(configuration: config)
+      scope.accessibilityIdentifier = "swim-progression-scope"
+      scope.accessibilityLabel = "Wertungsgruppe"
+      let scopeFont = scaledFont(size: 11, style: .caption2)
+      func updateScope(_ button: UIButton) {
+        let title = useAgeGroup ? ageTitle : openTitle
+        var text = AttributedString(title)
+        text.font = scopeFont
+        button.configuration?.attributedTitle = text
+        button.accessibilityValue = title
+      }
+      updateScope(scope)
+      scope.addAction(UIAction { [weak self, weak scope] _ in
+        guard let self, let scope else { return }
+        useAgeGroup.toggle()
+        if useAgeGroup { ageGroupRows.insert(scopeID) } else { ageGroupRows.remove(scopeID) }
+        updateScope(scope)
+        for update in updatePlacements { update(useAgeGroup) }
+      }, for: .touchUpInside)
+      let header = stack([scope])
+      header.alignment = .trailing
+      content.append(header)
+    }
+    content.append(table)
     if let event = swim["eventId"] as? String {
       var eventActions: [UIView] = []
       // Event drill-downs can expose entrants that are not knowable for a speculative final.
@@ -1225,14 +1276,28 @@ final class MeetStartsView: UIStackView {
         })
       }
       let actions = [eventActions, personActions].filter { !$0.isEmpty }.map {
-        stack($0 + (large ? [] : [UIView()]), axis: large ? .vertical : .horizontal, spacing: large ? 0 : 6)
+        let row = stack($0, axis: large ? .vertical : .horizontal, spacing: large ? 0 : 6)
+        if !large { row.distribution = .fillProportionally }
+        return row
       }
       if !actions.isEmpty { content.append(stack(actions)) }
     }
     let body = stack(content, spacing: 9, padding: .init(top: 8, leading: 14, bottom: 10, trailing: 14))
     let drawer = stack([rule(), body])
     drawer.backgroundColor = DS.Color.surfaceSubtle
-    return drawer
+    let clip = UIView()
+    clip.clipsToBounds = true
+    drawer.translatesAutoresizingMaskIntoConstraints = false
+    clip.addSubview(drawer)
+    // Collapse the wrapper, keeping the drawer laid out at the card's full width underneath.
+    let bottom = drawer.bottomAnchor.constraint(equalTo: clip.bottomAnchor)
+    bottom.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      drawer.topAnchor.constraint(equalTo: clip.topAnchor),
+      drawer.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+      drawer.trailingAnchor.constraint(equalTo: clip.trailingAnchor), bottom,
+    ])
+    return clip
   }
 
   private func drawerAction(_ title: String, icon: String, id: String, label: String,
@@ -1241,25 +1306,33 @@ final class MeetStartsView: UIStackView {
     config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
     config.imagePadding = 5
     config.contentInsets = .init(top: 7, leading: 9, bottom: 7, trailing: 9)
-    config.baseForegroundColor = DS.Color.accent.ink
-    config.titleLineBreakMode = .byTruncatingTail
+    config.baseForegroundColor = DS.Color.inkPrimary
+    config.titleLineBreakMode = .byWordWrapping
     config.cornerStyle = .fixed
     config.background.backgroundColor = DS.Color.surface
     config.background.strokeColor = DS.Color.borderStrong
     config.background.strokeWidth = DS.hairline(for: traitCollection)
     config.background.cornerRadius = DS.Radius.cube
-    // Keep the visual chip at 36 pt without shrinking the actual touch target.
-    config.background.backgroundInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+    // Keep the visual chip at 34 pt without shrinking the actual touch target.
+    config.background.backgroundInsets = .init(top: 5, leading: 0, bottom: 5, trailing: 0)
     var text = AttributedString(title)
     text.font = scaledFont(size: 13, weight: .semibold, style: .footnote)
     config.attributedTitle = text
     let button = UIButton(configuration: config, primaryAction: UIAction { _ in handler() })
-    button.titleLabel?.numberOfLines = 1
+    button.titleLabel?.numberOfLines = 0
+    button.titleLabel?.textAlignment = .center
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.accessibilityLabel = label
     button.accessibilityIdentifier = "swim-drawer-\(id)"
     return button
+  }
+
+  private func progressionYear(_ group: String) -> Int? {
+    let name = group.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if name.hasPrefix("jg. ") { return Int(name.dropFirst(4)) }
+    if name.hasPrefix("jg ") { return Int(name.dropFirst(3)) }
+    return EventResultRanking.birthYear(name)
   }
 
   private func key(_ swim: Projection) -> String { "\(swim["eventId"] ?? ""):\(swim["ifQualified"] as? Bool == true)" }
