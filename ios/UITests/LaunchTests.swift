@@ -77,6 +77,9 @@ final class LaunchTests: XCTestCase {
         let event = app.tables.cells.firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         event.tap()
+        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
+        allHeats.tap()
         XCTAssertTrue(app.staticTexts["heats-title"].firstMatch.waitForExistence(timeout: 5))
         let first = app.tables.cells["heat-overview-1"].firstMatch
         guard first.waitForExistence(timeout: 5) else { throw XCTSkip("The first event must have heats.") }
@@ -111,6 +114,9 @@ final class LaunchTests: XCTestCase {
         let event = app.tables.cells.firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         event.tap()
+        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
+        allHeats.tap()
         let heat = app.tables.cells["heat-overview-1"].firstMatch
         guard heat.waitForExistence(timeout: 5) else { throw XCTSkip("The first event needs heats.") }
         heat.tap()
@@ -202,6 +208,9 @@ final class LaunchTests: XCTestCase {
         let firstEvent = app.tables.cells.firstMatch
         XCTAssertTrue(firstEvent.waitForExistence(timeout: 5))
         firstEvent.tap()
+        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
+        allHeats.tap()
         let library = app.navigationBars.buttons["Mediathek"]
         XCTAssertTrue(library.waitForNonExistence(timeout: 5), "Opening an event should push a detail in the schedule tab")
         following.tap()
@@ -218,5 +227,51 @@ final class LaunchTests: XCTestCase {
         savedMeet.swipeLeft()
         XCTAssertTrue(app.buttons["Teilen"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Löschen"].exists)
+    }
+
+    func testZeitplanExpansionAndTotalResultsFlow() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let schedule = app.tabBars.buttons["Zeitplan"]
+        guard schedule.waitForExistence(timeout: 8) else { throw XCTSkip("Import a completed meet first.") }
+        schedule.tap()
+        XCTAssertTrue(app.staticTexts["schedule-count"].firstMatch.waitForExistence(timeout: 5))
+
+        let shot1 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot1.name = "01-schedule-collapsed.png"
+        shot1.lifetime = .keepAlways
+        add(shot1)
+
+        let firstEvent = app.tables.cells.firstMatch
+        XCTAssertTrue(firstEvent.waitForExistence(timeout: 5))
+        firstEvent.tap()
+
+        let totalResults = app.buttons["Gesamtergebnis"].firstMatch
+        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
+
+        let shot2 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot2.name = "02-schedule-expanded.png"
+        shot2.lifetime = .keepAlways
+        add(shot2)
+
+        guard totalResults.exists else { throw XCTSkip("First event needs results.") }
+        totalResults.tap()
+        XCTAssertTrue(app.navigationBars["Gesamtergebnis"].waitForExistence(timeout: 5))
+
+        let shot3 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot3.name = "03-total-results-open.png"
+        shot3.lifetime = .keepAlways
+        add(shot3)
+
+        let secondChip = app.scrollViews.buttons.element(boundBy: 1)
+        if secondChip.exists && secondChip.isHittable {
+            secondChip.tap()
+            sleep(1)
+            let shot4 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot4.name = "04-total-results-filtered.png"
+            shot4.lifetime = .keepAlways
+            add(shot4)
+        }
     }
 }

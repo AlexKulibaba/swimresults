@@ -68,6 +68,7 @@ func matchWords(_ text: String, _ query: String) -> Bool {
 
 func scheduleQuery(_ m: Meet, _ name: String, _ args: [Any]) -> Any? {
   func str(_ i: Int) -> String { i < args.count ? (args[i] as? String ?? "") : "" }
+  let currentTiming = args.count > 2 ? args[2] as? Bool : nil
   switch name {
   case "swimmerKey":
     let id = (args.first as? Projection)?["id"] as? String ?? str(0)
@@ -107,12 +108,12 @@ func scheduleQuery(_ m: Meet, _ name: String, _ args: [Any]) -> Any? {
     return startOfSwim(m, s)
   case "swimmerSchedule":
     guard let s = m.swimmers.first(where: { $0.id == str(0) }) else { return nil }
-    return ["swimmer": fields(s), "swims": starts(m, s, str(1), includePerson: false)] as Projection
+    return ["swimmer": fields(s), "swims": starts(m, s, str(1), includePerson: false, currentTiming: currentTiming)] as Projection
   case "clubSchedule":
     let club = str(0)
     guard m.clubs.contains(where: { $0.name == club }) else { return nil }
     let members = m.swimmers.filter { $0.clubs.contains(club) }
-    let swims = sortedStarts(m, members.flatMap { starts(m, $0, str(1), includePerson: true) })
+    let swims = sortedStarts(m, members.flatMap { starts(m, $0, str(1), includePerson: true, currentTiming: currentTiming) })
       .filter { $0["club"] as? String == club }
     return [
       "club": ["name": club, "swimmerCount": members.count],

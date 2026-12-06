@@ -164,6 +164,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     if isViewLoaded { reloadRows() }
     for vc in navigationController?.viewControllers ?? [] {
       if let profile = vc as? ProfileViewController { profile.refresh() }
+      (vc as? TotalResultsViewController)?.refresh()
     }
     (navigationController?.topViewController as? HeatDetailController)?.refresh()
     (navigationController?.topViewController as? HeatsOverviewController)?.refresh()
@@ -174,7 +175,10 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     reloadRows()
     for vc in navigationController?.viewControllers ?? [] {
       if let profile = vc as? ProfileViewController { profile.refresh() }
+      (vc as? TotalResultsViewController)?.refresh()
     }
+    (navigationController?.topViewController as? HeatDetailController)?.refresh()
+    (navigationController?.topViewController as? HeatsOverviewController)?.refresh()
   }
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
@@ -209,6 +213,11 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       schedulePage.onFilter = { [weak self] in self?.reloadRows() }
       schedulePage.onEvent = { [weak self] id in self?.showHeats(id) }
       schedulePage.onPreviewEvent = { [weak self] id in self?.heatsController(id) }
+      schedulePage.onTotalResults = { [weak self] id in
+        guard let self else { return }
+        navigationController?.pushViewController(totalResultsController(id), animated: !UIAccessibility.isReduceMotionEnabled)
+      }
+      schedulePage.onPreviewTotalResults = { [weak self] id in self?.totalResultsController(id) }
       schedulePage.onHeat = { [weak self] event, heat in self?.showHeat(event, heat) }
       headerStack.addArrangedSubview(schedulePage.header)
     } else if section == .search {
@@ -345,7 +354,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       sizeHeader()
       return
     case .schedule:
-      let groups = engine.query("eventsBySession", [clock]) as? [Fields] ?? []
+      let groups = engine.query("eventSchedule", [tabs?.replayDate == nil, clock]) as? [Fields] ?? []
       schedulePage.render(tableView, groups: groups, meet: engine.meet, myKey: defaults.string(forKey: "me"),
                           swimmerKeys: follows("swimmers"), clubs: follows("clubs"))
       sizeHeader()
@@ -449,7 +458,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       swimmerID: id,
       load: { [weak self] swimmerID in
         guard let self,
-              let schedule = engine.query("swimmerSchedule", [swimmerID, clock]) as? Fields,
+              let schedule = engine.query("swimmerSchedule", [swimmerID, clock, tabs?.replayDate == nil]) as? Fields,
               let person = schedule["swimmer"] as? Fields else { return nil }
         return (person, schedule["swims"] as? [Fields] ?? [], key, clock)
       },
@@ -492,7 +501,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       clubName: name,
       load: { [weak self] clubName in
         guard let self,
-              let schedule = engine.query("clubSchedule", [clubName, clock]) as? Fields,
+              let schedule = engine.query("clubSchedule", [clubName, clock, tabs?.replayDate == nil]) as? Fields,
               let club = schedule["club"] as? Fields else { return nil }
         return (
           club["name"] as? String ?? clubName,
@@ -563,7 +572,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   }
   private func person(_ s: Fields) -> String { SwimResultLayout.swimmerName(s) }
   private func detail(_ id: String, _ event: String) {
-    guard let result = engine.query("swimDetail", [id, event, clock]) as? Fields,
+    guard let result = engine.query("swimDetail", [id, event, clock, tabs?.replayDate == nil]) as? Fields,
           let swimmer = result["swimmer"] as? Fields else { return }
     let heat = engine.meet.swims.first { $0.swimmerId == id && $0.eventId == event }?.heatId
     let openHeat: (() -> Void)? = heat.map { heatID in
@@ -579,7 +588,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   }
 
   private func chooseComparison(for ref: [String: String]) {
-    let others = engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []
+    let others = engine.query("comparableSwims", [ref, clock, "", tabs?.replayDate == nil]) as? [Fields] ?? []
     let rows = others.compactMap { other -> Row? in
       guard let swimmer = other["swimmer"] as? Fields, let id = swimmer["id"] as? String,
             let event = other["eventId"] as? String, let time = other["swimTime"] as? Int else { return nil }
@@ -588,7 +597,8 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
         .compactMap { $0 }.joined(separator: " · ")
       return Row(title: person(swimmer), detail: subtitle) { [weak self] in
         guard let self else { return }
-        guard let comparison = engine.query("compareSwims", [ref, ["swimmerId": id, "eventId": event], clock]) as? Fields,
+        let otherRef = ["swimmerId": id, "eventId": event]
+        guard let comparison = engine.query("compareSwims", [ref, otherRef, clock, tabs?.replayDate == nil]) as? Fields,
               comparison["ok"] as? Bool == true else {
           showComparisonUnavailable()
           return
@@ -609,10 +619,30 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     alert.addAction(UIAlertAction(title: "OK", style: .default))
     navigationController?.topViewController?.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
   }
+  private func totalResultsController(_ eventID: String) -> TotalResultsViewController {
+    let controller = TotalResultsViewController(load: { [weak self] in
+      guard let self else { return nil }
+      return engine.query("eventTotalResults", [eventID, clock, tabs?.replayDate == nil]) as? Fields
+    }, highlight: { [weak self] row in
+      guard let self else { return .none }
+      let swimmers = (row["swimmer"] as? Fields).map { [$0] } ?? row["swimmers"] as? [Fields] ?? []
+      let keys = swimmers.compactMap { self.engine.query("swimmerKey", [$0]) as? String }
+      if let own = defaults.string(forKey: "me"), keys.contains(own) { return .own }
+      if keys.contains(where: follows("swimmers").contains) || follows("clubs").contains(row["club"] as? String ?? "") {
+        return .followed
+      }
+      return .none
+    }, isReplaying: { [weak self] in self?.tabs?.replayDate != nil })
+    controller.onSwim = { [weak self] swimmer in self?.detail(swimmer, eventID) }
+    controller.onProfile = { [weak self] swimmer in self?.showSwimmer(swimmer) }
+    controller.onHeat = { [weak self] heat in self?.showHeat(eventID, heat) }
+    return controller
+  }
+
   private func heatsController(_ id: String) -> HeatsOverviewController {
     let vc = HeatsOverviewController(load: { [weak self] in
       guard let self else { return nil }
-      return engine.query("eventHeats", [id, clock]) as? Fields
+      return engine.query("eventHeats", [id, tabs?.replayDate == nil, clock]) as? Fields
     }, isFollowed: { [weak self] swimmer in self?.isFollowing(swimmer) ?? false })
     vc.onHeat = { [weak self, weak vc] heatID in self?.showHeat(id, heatID, overview: vc) }
     vc.onPreviewHeat = { [weak self, weak vc] heatID in self?.heatController(id, heatID, overview: vc) }
@@ -622,19 +652,19 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     guard let navigationController else { return }
     let vc = heatsController(id)
     if let current, navigationController.topViewController === current {
-      navigationController.setViewControllers(Array(navigationController.viewControllers.dropLast()) + [vc], animated: true)
+      navigationController.setViewControllers(Array(navigationController.viewControllers.dropLast()) + [vc], animated: !UIAccessibility.isReduceMotionEnabled)
     } else {
-      navigationController.pushViewController(vc, animated: true)
+      navigationController.pushViewController(vc, animated: !UIAccessibility.isReduceMotionEnabled)
     }
   }
   private func heatController(_ eventID: String, _ heatID: String, overview: UIViewController? = nil) -> HeatDetailController {
     let heat = HeatDetailController(heatID: heatID, load: { [weak self] id in
       guard let self else { return nil }
-      return engine.query("heatDetail", [eventID, id, clock]) as? Fields
+      return engine.query("heatDetail", [eventID, id, tabs?.replayDate == nil, clock]) as? Fields
     }, isFollowed: { [weak self] swimmer in self?.isFollowing(swimmer) ?? false })
     heat.onAll = { [weak self, weak heat, weak overview] in
       guard let self else { return }
-      if let overview { navigationController?.popToViewController(overview, animated: true) }
+      if let overview { navigationController?.popToViewController(overview, animated: !UIAccessibility.isReduceMotionEnabled) }
       else { showHeats(eventID, replacing: heat) }
     }
     heat.onSwim = { [weak self] id in self?.detail(id, eventID) }

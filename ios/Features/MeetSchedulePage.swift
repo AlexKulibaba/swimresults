@@ -8,6 +8,8 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
   var onFilter: (() -> Void)?
   var onEvent: ((String) -> Void)?
   var onPreviewEvent: ((String) -> UIViewController?)?
+  var onTotalResults: ((String) -> Void)?
+  var onPreviewTotalResults: ((String) -> UIViewController?)?
   var onHeat: ((String, String) -> Void)?
 
   private enum Filter: Hashable { case session, status, round, gender, stroke, followed }
@@ -15,7 +17,9 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
   private var rails: [String: UIScrollView] = [:]
   private var lastProjection: NSDictionary?
   private var visible: [Group] = []
-  private var followedCounts: [String: Int] = [:]
+  private var expandedEventID: String?
+  private var followedEvents = Set<String>()
+  private var followedHeats = Set<String>()
   private var myEvents = Set<String>()
   private weak var tableView: UITableView?
   private struct Group {
@@ -56,28 +60,33 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     let myID = myKey.flatMap { key in meet.swimmers.first { swimmerKey($0) == key }?.id }
     let direct = Set(meet.swimmers.filter { keys.contains(swimmerKey($0)) }.map(\.id))
     var followedEvents = Set<String>()
-    var followedSwimmers: [String: Set<String>] = [:]
+    var followedHeats = Set<String>()
     var ownEvents = Set<String>()
     for swim in meet.swims {
-      let isFollowed = direct.contains(swim.swimmerId)
-      if swim.swimmerId == myID && swim.status != "WDR" {
-        ownEvents.insert(swim.eventId)
-      }
-      if isFollowed || swim.swimmerId == myID || clubNames.contains(swim.club) {
+      let mine = swim.swimmerId == myID
+      if mine { ownEvents.insert(swim.eventId) }
+      if direct.contains(swim.swimmerId) || mine || clubNames.contains(swim.club) {
         followedEvents.insert(swim.eventId)
-      }
-      if isFollowed && swim.swimmerId != myID && swim.status != "WDR" {
-        followedSwimmers[swim.eventId, default: []].insert(swim.swimmerId)
+        if let heatID = swim.heatId { followedHeats.insert(heatID) }
       }
     }
-    let counts = followedSwimmers.mapValues(\.count)
+    for team in meet.relays ?? [] {
+      let members = team.legs.compactMap(\.swimmerId)
+      let mine = myID.map { members.contains($0) } ?? false
+      if mine { ownEvents.insert(team.eventId) }
+      if mine || members.contains(where: direct.contains) || clubNames.contains(team.club) {
+        followedEvents.insert(team.eventId)
+        if let heatID = team.heatId { followedHeats.insert(heatID) }
+      }
+    }
     let strokeByID = Dictionary(meet.events.map { ($0.id, $0.stroke) }, uniquingKeysWith: { first, _ in first })
     let state: NSDictionary = ["groups": groups, "followed": followedEvents.sorted(), "own": ownEvents.sorted(),
-                               "counts": counts, "strokes": strokeByID, "total": meet.events.count,
+                               "followedHeats": followedHeats.sorted(), "strokes": strokeByID, "total": meet.events.count,
                                "typeSize": table.traitCollection.preferredContentSizeCategory.rawValue]
     guard state != lastProjection else { return }
     lastProjection = state
-    followedCounts = counts
+    self.followedEvents = followedEvents
+    self.followedHeats = followedHeats
     myEvents = ownEvents
     let presentStrokes = Set(strokeByID.values)
     let strokes = Self.strokes.filter { presentStrokes.contains($0.0) }
@@ -102,17 +111,29 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
       return events.isEmpty ? nil : Group(number: group.number, date: group.date, time: group.time, events: events)
     }
 
+    if let expandedEventID, indexPath(for: expandedEventID) == nil { self.expandedEventID = nil }
+
     let offsets = rails.mapValues(\.contentOffset)
     rails.removeAll()
     header.arrangedSubviews.forEach { $0.removeFromSuperview() }
     let traits = table.traitCollection
 
     // Header: Title + counter + inline reset (when filtered) + live jump button (● WK X).
+    let large = traits.preferredContentSizeCategory.isAccessibilityCategory
     let title = scheduleLabel("Wettkampffolge", style: .title1, weight: .heavy)
     title.accessibilityTraits.insert(.header)
+    title.setContentCompressionResistancePriority(.required, for: .horizontal)
+    if !large {
+      title.numberOfLines = 1
+      title.adjustsFontSizeToFitWidth = true
+      title.minimumScaleFactor = 0.8
+    }
     let countText = filters.isEmpty ? "\(meet.events.count)" : "\(visible.reduce(0) { $0 + $1.events.count }) / \(meet.events.count)"
     let counter = scheduleLabel(countText, style: .footnote, color: .secondaryLabel, weight: .semibold, mono: true)
     counter.accessibilityIdentifier = "schedule-count"
+    counter.numberOfLines = 1
+    counter.setContentHuggingPriority(.required, for: .horizontal)
+    counter.setContentCompressionResistancePriority(.required, for: .horizontal)
     var headingItems: [UIView] = [title, counter]
     if !filters.isEmpty {
       let reset = scheduleChip("×", selected: false, secondary: true, traits: traits) { [weak self] in
@@ -126,12 +147,12 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     headingItems.append(UIView())
     if let jump = liveJumpTarget() {
       let jumpBtn = liveJumpButton(number: jump.number, isRunning: jump.running, traits: traits) { [weak self] in
-        self?.tableView?.scrollToRow(at: jump.indexPath, at: .middle, animated: true)
+        self?.tableView?.scrollToRow(at: jump.indexPath, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
       }
       headingItems.append(jumpBtn)
     }
-    let heading = scheduleStack(headingItems, axis: .horizontal, spacing: 8)
-    heading.alignment = .center
+    let heading = scheduleStack(headingItems, axis: large ? .vertical : .horizontal, spacing: 8)
+    heading.alignment = large ? .leading : .center
     header.addArrangedSubview(heading)
 
     // Rail 1: Sections (Abschnitte)
@@ -154,10 +175,14 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
       if rounds.contains("FIN") {
         quick.append(option(.round, "FIN", "Finals", secondary: true, traits: traits))
       }
-      if let menuButton = secondaryFilterMenuButton(rounds: rounds, genders: genders, strokes: strokes, traits: traits) {
+      if let menuButton = secondaryFilterMenuButton(rounds: rounds, genders: genders, traits: traits) {
         quick.append(menuButton)
       }
       rail("Status, Runde und Geschlecht", quick, offsets, height: 28, traits: traits)
+      if !strokes.isEmpty {
+        rail("Schwimmart", strokes.map { option(.stroke, $0.0, $0.1, secondary: false, traits: traits) },
+             offsets, height: 32, traits: traits)
+      }
     }
 
     if visible.isEmpty {
@@ -190,17 +215,15 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
   }
 
   private func secondaryFilterMenuButton(rounds: Set<String>, genders: Set<String>,
-                                         strokes: [(String, String)], traits: UITraitCollection) -> UIButton? {
+                                         traits: UITraitCollection) -> UIButton? {
     var sections: [UIMenuElement] = []
 
     let statusActions = [
-      menuAction("Offen / Läuft", filter: .status, value: "open"),
       menuAction("Beendet", filter: .status, value: "finished"),
     ]
     sections.append(UIMenu(title: "Status", options: .displayInline, children: statusActions))
 
     var roundActions: [UIAction] = []
-    if rounds.contains("FIN") { roundActions.append(menuAction("Finals", filter: .round, value: "FIN")) }
     if rounds.contains("PRE") { roundActions.append(menuAction("Vorläufe", filter: .round, value: "PRE")) }
     if !roundActions.isEmpty {
       sections.append(UIMenu(title: "Runde", options: .displayInline, children: roundActions))
@@ -213,17 +236,11 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
       ]))
     }
 
-    if strokes.count > 1 {
-      sections.append(UIMenu(title: "Lage", options: .displayInline,
-                             children: strokes.map { menuAction($0.1, filter: .stroke, value: $0.0) }))
-    }
-
     guard !sections.isEmpty else { return nil }
 
     let activeSecondary = (filters[.status] == "finished" ? 1 : 0)
       + (filters[.round] == "PRE" ? 1 : 0)
       + (filters[.gender] != nil ? 1 : 0)
-      + (filters[.stroke] != nil ? 1 : 0)
 
     let button = scheduleChip("Filter", count: activeSecondary > 0 ? activeSecondary : nil,
                               selected: activeSecondary > 0, secondary: true,
@@ -276,10 +293,12 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     let title = scheduleLabel("Abschnitt \(group.number)", style: .subheadline, weight: .bold)
     title.accessibilityTraits.insert(.header)
     let date = Self.isoDay.date(from: group.date).map(Self.germanDay.string(from:)) ?? group.date
-    let meta = scheduleLabel([date, group.time.map { "\($0) Uhr" }].compactMap { $0 }.joined(separator: " · "),
-                             style: .footnote, color: .secondaryLabel, mono: true)
-    let line = scheduleStack([title, UIView(), meta], axis: .horizontal, spacing: 6)
-    line.alignment = .center
+    let metadata = [date, group.time.map { "\($0) Uhr" }].compactMap { $0 }.map {
+      scheduleLabel($0, style: .footnote, color: DS.Color.inkSecondary, mono: true)
+    }
+    let large = tableView.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    let line = scheduleStack([title, UIView()] + metadata, axis: large ? .vertical : .horizontal, spacing: 8)
+    line.alignment = large ? .leading : .center
     line.isLayoutMarginsRelativeArrangement = true
     line.directionalLayoutMargins = .init(top: 8, leading: 14, bottom: 8, trailing: 14)
     return line
@@ -291,66 +310,95 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     let id = event["id"] as? String ?? ""
     let round = event["round"] as? String ?? ""
     cell.render(event, round: DisplayFormat.roundName(round), roundCode: round,
-                isMine: myEvents.contains(id), followed: followedCounts[id] ?? 0,
+                isMine: myEvents.contains(id), followed: followedEvents.contains(id),
+                expanded: expandedEventID == id, followedHeats: followedHeats,
+                onToggle: { [weak self] in self?.toggle(id) },
                 onEvent: { [weak self] in self?.onEvent?(id) },
+                onTotalResults: { [weak self] in self?.onTotalResults?(id) },
                 onHeat: { [weak self] heat in self?.onHeat?(id, heat) })
     return cell
   }
-  func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-    tableView.deselectRow(at: indexPath, animated: true)
-    if let id = visible[indexPath.section].events[indexPath.row]["id"] as? String { onEvent?(id) }
+  private func indexPath(for id: String) -> IndexPath? {
+    for (section, group) in visible.enumerated() {
+      if let row = group.events.firstIndex(where: { $0["id"] as? String == id }) {
+        return IndexPath(row: row, section: section)
+      }
+    }
+    return nil
+  }
+  private func toggle(_ id: String) {
+    guard let tableView, let index = indexPath(for: id) else { return }
+    let previous = expandedEventID.flatMap(indexPath(for:))
+    expandedEventID = expandedEventID == id ? nil : id
+    tableView.reloadRows(at: [index] + [previous].compactMap { $0 }.filter { $0 != index },
+                         with: UIAccessibility.isReduceMotionEnabled ? .none : .fade)
+    if UIAccessibility.isVoiceOverRunning {
+      UIAccessibility.post(notification: .layoutChanged,
+                           argument: (tableView.cellForRow(at: index) as? ScheduleEventCell)?.headerButton)
+    }
   }
   func tableView(_ tableView: UITableView,
                  contextMenuConfigurationForRowAt indexPath: IndexPath,
                  point: CGPoint) -> UIContextMenuConfiguration? {
-    guard let id = visible[indexPath.section].events[indexPath.row]["id"] as? String else { return nil }
+    let event = visible[indexPath.section].events[indexPath.row]
+    guard let id = event["id"] as? String else { return nil }
+    let hasResults = event["hasResults"] as? Bool == true
     return UIContextMenuConfiguration(
-      identifier: indexPath as NSCopying,
-      previewProvider: { [weak self] in self?.onPreviewEvent?(id) },
-      actionProvider: { [weak self] _ in
-        UIMenu(children: [
-          UIAction(title: "Läufe öffnen", image: UIImage(systemName: "arrow.up.forward.app")) { _ in
-            self?.onEvent?(id)
-          },
-        ])
+      identifier: [id, hasResults ? "results" : "heats"] as NSArray,
+      previewProvider: { [weak self] in
+        hasResults ? self?.onPreviewTotalResults?(id) : self?.onPreviewEvent?(id)
+      }, actionProvider: { [weak self] _ in
+        var actions: [UIAction] = []
+        if hasResults {
+          actions.append(UIAction(title: "Gesamtergebnis", image: UIImage(systemName: "list.number")) { _ in
+            self?.onTotalResults?(id)
+          })
+        }
+        actions.append(UIAction(title: "Alle Läufe", image: UIImage(systemName: "rectangle.grid.1x2")) { _ in
+          self?.onEvent?(id)
+        })
+        return UIMenu(children: actions)
       })
   }
   func tableView(_ tableView: UITableView,
                  willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
                  animator: UIContextMenuInteractionCommitAnimating) {
-    guard let indexPath = configuration.identifier as? IndexPath,
-          indexPath.section < visible.count,
-          indexPath.row < visible[indexPath.section].events.count,
-          let id = visible[indexPath.section].events[indexPath.row]["id"] as? String else { return }
-    animator.addCompletion { [weak self] in self?.onEvent?(id) }
+    guard let target = configuration.identifier as? [String], target.count == 2 else { return }
+    animator.addCompletion { [weak self] in
+      if target[1] == "results" { self?.onTotalResults?(target[0]) }
+      else { self?.onEvent?(target[0]) }
+    }
   }
+
 }
 
 private final class ScheduleEventCell: UITableViewCell {
   static let identifier = "schedule-event"
   private let body = UIStackView()
+  private(set) var headerButton: UIButton?
 
   override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
     super.init(style: style, reuseIdentifier: reuseIdentifier)
+    selectionStyle = .none
+    isAccessibilityElement = false
     body.axis = .vertical
-    body.spacing = 8
     body.translatesAutoresizingMaskIntoConstraints = false
     contentView.addSubview(body)
     NSLayoutConstraint.activate([
-      body.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-      body.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-      body.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-      body.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+      body.topAnchor.constraint(equalTo: contentView.topAnchor),
+      body.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      body.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+      body.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
     ])
   }
   required init?(coder: NSCoder) { fatalError() }
 
   func render(_ event: MeetSchedulePage.Fields, round: String, roundCode: String,
-              isMine: Bool, followed: Int,
-              onEvent: @escaping () -> Void, onHeat: @escaping (String) -> Void) {
+              isMine: Bool, followed: Bool, expanded: Bool, followedHeats: Set<String>,
+              onToggle: @escaping () -> Void, onEvent: @escaping () -> Void,
+              onTotalResults: @escaping () -> Void, onHeat: @escaping (String) -> Void) {
     body.arrangedSubviews.forEach { $0.removeFromSuperview() }
     let number = "WK \(event["number"] ?? "–")"
-    accessibilityIdentifier = "schedule-event-\(event["id"] ?? "")"
     let rawName = event["name"] as? String ?? ""
     let specificFinal = DisplayFormat.extractFinalLabel(eventName: rawName, round: roundCode)
     let roundText = specificFinal ?? round
@@ -362,103 +410,113 @@ private final class ScheduleEventCell: UITableViewCell {
        DisplayFormat.normalizeGender(rawName).lowercased() == rawName.lowercased() {
       name += " \(gender)"
     }
-
-    let time = event["daytime"] as? String ?? "--:--"
+    let time = event["daytime"] as? String
     let heats = event["heats"] as? [MeetSchedulePage.Fields] ?? []
-    let state = event["state"] as? String
-    let running = state == "running"
-    let finished = state == "finished"
+    let running = event["state"] as? String == "running"
+    let finished = event["state"] as? String == "finished"
     let hasResults = event["hasResults"] as? Bool == true
-    let isFinal = roundCode == "FIN" || specificFinal != nil
-    let status: String? = running ? "● Läuft" : (finished ? (hasResults ? "Ergebnisse ›" : "Beendet") : nil)
-    let statusColor = running ? DS.Color.live.ink : (hasResults ? DS.Color.accent.ink : DS.Color.inkMuted)
-    let heatCount = heats.isEmpty ? nil : (heats.count == 1 ? "1 Lauf" : "\(heats.count) Läufe")
-    let followedText = followed > 0 ? "\(followed) gefolgt" : nil
+    let status: String? = running ? "Läuft" : (finished ? "Beendet" : nil)
+    let followText = isMine ? "Eigener Start" : (followed ? "Gefolgt" : nil)
     let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-
-    let wkLabel = scheduleLabel(number, style: .caption1,
-                                color: running ? DS.Color.live.ink : (finished ? DS.Color.inkMuted : DS.Color.inkSecondary),
-                                weight: .bold, mono: true)
-    let title = scheduleLabel(name, style: .subheadline,
-                              color: finished ? .secondaryLabel : .label,
+    let title = scheduleLabel(name, style: .subheadline, color: finished ? DS.Color.inkSecondary : DS.Color.inkPrimary,
                               weight: .semibold)
+    let roundLabel = scheduleLabel(roundText, style: .caption1,
+                                   color: !finished && specificFinal != nil ? DS.Color.live.ink : DS.Color.inkSecondary)
+    let meta = [roundLabel] + (followText.map { text in
+      [scheduleLabel(text, style: .caption1, color: isMine ? DS.Color.positive.ink : DS.Color.accent.ink)]
+    } ?? [])
+    let timing = [time.map { scheduleLabel($0, style: .subheadline, weight: .semibold, mono: true) },
+                  status.map { scheduleLabel($0, style: .caption1, color: running ? DS.Color.live.ink : DS.Color.inkSecondary) }]
+      .compactMap { $0 }
+    let wkLabel = scheduleLabel(number, style: .caption1, color: DS.Color.inkSecondary, weight: .bold, mono: true)
+    let chevron = UIImageView(image: UIImage(systemName: expanded ? "chevron.up" : "chevron.down"))
+    chevron.tintColor = DS.Color.inkSecondary
+    for view in [wkLabel, chevron] + meta + timing {
+      view.setContentHuggingPriority(.required, for: .horizontal)
+      view.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
     if !large {
       title.numberOfLines = 1
       title.adjustsFontSizeToFitWidth = true
       title.minimumScaleFactor = 0.85
+      (meta + timing + [wkLabel]).forEach { $0.numberOfLines = 1 }
     }
-
-    var metaItems: [UIView] = [
-      DS.badge(roundText, tone: finished ? .muted : (isFinal ? .amber : .neutral), mono: true),
-    ]
-    if let heatCount {
-      metaItems.append(scheduleLabel(heatCount, style: .caption2,
-                                     color: finished ? .tertiaryLabel : .secondaryLabel, weight: .medium, mono: true))
-    }
-    if isMine {
-      metaItems.append(DS.badge("● Ich", tone: .green, mono: true))
-    }
-    if followed > 0 {
-      metaItems.append(DS.badge("◈ \(followed)", tone: .blue, mono: true))
-    }
-    metaItems.append(UIView())
-    let meta = scheduleStack(metaItems, axis: .horizontal, spacing: 5)
-    meta.alignment = .center
-
-    let primary = scheduleStack([title, meta], spacing: 4)
-    var timing: [UIView] = [
-      scheduleLabel(time, style: .subheadline, color: finished ? .secondaryLabel : .label, weight: .bold, mono: true),
-    ]
-    if let status {
-      timing.append(scheduleLabel(status, style: .caption2, color: statusColor, weight: .semibold))
-    }
+    let details = scheduleStack(large ? meta : meta + [UIView()], axis: large ? .vertical : .horizontal, spacing: 6)
+    details.alignment = large ? .leading : .firstBaseline
+    let primary = scheduleStack([title, details], spacing: 3)
+    primary.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let right = scheduleStack(timing, spacing: 2)
     right.alignment = large ? .leading : .trailing
-    right.setContentHuggingPriority(.required, for: .horizontal)
-    right.setContentCompressionResistancePriority(.required, for: .horizontal)
+    if timing.isEmpty { right.isHidden = true }
+    let row = scheduleStack([wkLabel, primary, right, chevron], axis: large ? .vertical : .horizontal, spacing: 9)
+    row.alignment = large ? .leading : .center
+    row.isLayoutMarginsRelativeArrangement = true
+    row.directionalLayoutMargins = .init(top: 10, leading: 14, bottom: 10, trailing: 14)
+    row.isUserInteractionEnabled = false
 
-    let row = scheduleStack([wkLabel, primary, right], axis: large ? .vertical : .horizontal, spacing: 9)
-    row.alignment = large ? .fill : .top
-    wkLabel.setContentHuggingPriority(.required, for: .horizontal)
-    wkLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-    body.addArrangedSubview(row)
+    let button = UIButton(type: .custom)
+    headerButton = button
+    button.accessibilityIdentifier = "schedule-event-\(event["id"] ?? "")"
+    button.accessibilityLabel = [number, name, roundText, followText, time, status].compactMap { $0 }.joined(separator: ", ")
+    button.accessibilityValue = expanded ? "Aufgeklappt" : "Zugeklappt"
+    button.addAction(UIAction { _ in onToggle() }, for: .touchUpInside)
+    button.addSubview(row)
+    row.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      row.topAnchor.constraint(equalTo: button.topAnchor), row.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+      row.leadingAnchor.constraint(equalTo: button.leadingAnchor), row.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
+    body.addArrangedSubview(button)
     backgroundColor = running ? DS.Color.live.softFill : DS.Color.surface
+    guard expanded else { return }
 
-    // Keep the event accessible separately when its row also contains independent heat controls.
-    let label = [number, name, roundText, heatCount, isMine ? "Eigener Start" : nil, followedText, time, status]
-      .compactMap { $0 }.joined(separator: ", ")
-    isAccessibilityElement = !running || heats.isEmpty
-    accessibilityLabel = isAccessibilityElement ? label : nil
-    accessibilityTraits = .button
-    if running && !heats.isEmpty {
-      let eventButton = UIButton(type: .custom)
-      body.removeArrangedSubview(row)
-      row.removeFromSuperview()
-      row.isUserInteractionEnabled = false
-      eventButton.accessibilityLabel = label
-      eventButton.accessibilityIdentifier = accessibilityIdentifier
-      eventButton.addSubview(row)
-      row.translatesAutoresizingMaskIntoConstraints = false
-      NSLayoutConstraint.activate([
-        row.topAnchor.constraint(equalTo: eventButton.topAnchor), row.bottomAnchor.constraint(equalTo: eventButton.bottomAnchor),
-        row.leadingAnchor.constraint(equalTo: eventButton.leadingAnchor), row.trailingAnchor.constraint(equalTo: eventButton.trailingAnchor),
-        eventButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-      ])
-      eventButton.addAction(UIAction { _ in onEvent() }, for: .touchUpInside)
-      body.addArrangedSubview(eventButton)
-
-      let cubes = heats.compactMap { heat -> UIButton? in
-        guard let id = heat["id"] as? String else { return nil }
-        let heatState = heat["state"] as? String
-        let number = "\(heat["number"] ?? "–")"
-        let cube = DS.heatCube(number: number, state: heatState ?? "scheduled", traits: traitCollection) { onHeat(id) }
-        cube.accessibilityLabel = ["Lauf \(number)", heat["daytime"] as? String,
-                                   heatState == "running" ? "läuft" : (heatState == "finished" ? "beendet" : "geplant")]
-          .compactMap { $0 }.joined(separator: ", ")
-        return cube
+    let rule = UIView()
+    rule.backgroundColor = DS.Color.borderSubtle
+    rule.heightAnchor.constraint(equalToConstant: DS.hairline(for: traitCollection)).isActive = true
+    body.addArrangedSubview(rule)
+    let drawer = scheduleStack([], spacing: 6)
+    drawer.backgroundColor = DS.Color.surfaceSubtle
+    drawer.isLayoutMarginsRelativeArrangement = true
+    drawer.directionalLayoutMargins = .init(top: 6, leading: 14, bottom: 6, trailing: 14)
+    let cubes = heats.compactMap { heat -> UIButton? in
+      guard let id = heat["id"] as? String else { return nil }
+      let state = heat["state"] as? String ?? "scheduled"
+      let number = "\(heat["number"] ?? "–")"
+      let followed = followedHeats.contains(id)
+      let cube = DS.heatCube(number: number, state: state, followed: followed, traits: traitCollection) { onHeat(id) }
+      if state == "finished" {
+        cube.backgroundColor = DS.Color.surface
+        if !followed { DS.applyBorder(to: cube, tint: DS.Color.borderSubtle, traits: traitCollection) }
       }
-      body.addArrangedSubview(scheduleRail(cubes, height: 28, spacing: 5, traits: traitCollection))
+      cube.accessibilityLabel = ["Lauf \(number)", heat["daytime"] as? String, DisplayFormat.heatStateName(state),
+                                 followed ? "Gefolgt" : nil].compactMap { $0 }.joined(separator: ", ")
+      return cube
     }
+    if !cubes.isEmpty { drawer.addArrangedSubview(scheduleRail(cubes, height: 32, traits: traitCollection)) }
+    func action(_ title: String, icon: String, primary: Bool, handler: @escaping () -> Void) -> UIButton {
+      var config = UIButton.Configuration.plain()
+      config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
+      config.imagePadding = 6
+      config.contentInsets = .init(top: 7, leading: 11, bottom: 7, trailing: 11)
+      config.baseForegroundColor = primary ? DS.Color.accent.ink : DS.Color.inkSecondary
+      if !large { config.titleLineBreakMode = .byClipping }
+      var text = AttributedString(title)
+      text.font = UIFont.preferredFont(forTextStyle: .footnote)
+      config.attributedTitle = text
+      let button = UIButton(configuration: config, primaryAction: UIAction { _ in handler() })
+      button.titleLabel?.numberOfLines = large ? 0 : 1
+      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+      return button
+    }
+    let all = action("Alle Läufe", icon: "rectangle.grid.1x2", primary: false, handler: onEvent)
+    let actions = (hasResults ? [action("Gesamtergebnis", icon: "list.number", primary: true, handler: onTotalResults)] : []) + [all]
+    let actionRow = scheduleStack(large ? actions : actions + [UIView()], axis: large ? .vertical : .horizontal, spacing: 6)
+    actionRow.alignment = large ? .fill : .center
+    drawer.addArrangedSubview(actionRow)
+    body.addArrangedSubview(drawer)
   }
 }
 

@@ -7,13 +7,19 @@ func prelimOf(_ m: Meet, _ e: MeetEvent) -> MeetEvent? {
       && $0.relayCount == e.relayCount && eventBefore(m, $0, e)
   }.sorted { eventBefore(m, $0, $1) }.last
 }
-func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool) -> [Projection] {
+func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
+            currentTiming: Bool? = nil) -> [Projection] {
+  func prelimIsOver(_ event: MeetEvent) -> Bool {
+    guard let currentTiming, !event.heats.isEmpty else { return eventIsOver(m, event, clock) }
+    let states = sessionHeatStates(m, event.session, clock, currentTiming: currentTiming)
+    return event.heats.allSatisfy { states[$0.id] == "finished" }
+  }
   var rows = [Projection]()
   for r in m.swims where r.swimmerId == person.id {
     guard let e = m.events.first(where: { $0.id == r.eventId }) else { continue }
-    if e.round == "FIN", let pre = prelimOf(m, e), !eventIsOver(m, pre, clock) { continue }
+    if e.round == "FIN", let pre = prelimOf(m, e), !prelimIsOver(pre) { continue }
     var events = [e]
-    if e.round == "PRE", r.status == nil, !eventIsOver(m, e, clock) {
+    if e.round == "PRE", r.status == nil, !prelimIsOver(e) {
       events += m.events.filter { $0.round == "FIN" && prelimOf(m, $0)?.id == e.id }
     }
     for candidate in events {
@@ -23,12 +29,18 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool) 
         possible ? candidate.heats.first : candidate.heats.first(where: { $0.id == r.heatId })
       let time = heat?.daytime ?? candidate.daytime ?? s.daytime
       let started = s.date + "T" + (time ?? "00:00") < clock
+      let visibility = possible ? nil : currentTiming.map {
+        eventResultVisibility(m, candidate, heatID: heat?.id, clock: clock, currentTiming: $0)
+      }
+      let finished = visibility?.heatFinished ?? started
+      let over = visibility?.eventOver ?? eventIsOver(m, candidate, clock)
       var row: Projection = [
         "eventId": candidate.id, "session": s.number, "club": r.club,
         "eventNumber": candidate.number, "eventName": candidate.name, "round": candidate.round,
         "ifQualified": possible, "date": s.date,
         "timeApproximate": time != nil && heat?.daytime == nil, "heatCount": candidate.heats.count,
-        "phase": started ? "done" : "later", "awardsMedals": awardsMedals(m, candidate),
+        "phase": finished ? "done" : "later",
+        "awardsMedals": (visibility?.eventOver ?? true) && awardsMedals(m, candidate),
       ]
       row["time"] = time
       row["entryTime"] = r.entryTime
@@ -56,11 +68,11 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool) 
         row["heat"] = heat?.number
         row["lane"] = r.lane
         row["entryRank"] = entryRank(m, r)
-        row["swimTime"] = started ? r.swimTime : nil
-        row["status"] = started || r.status == "WDR" ? r.status : nil
+        row["swimTime"] = finished ? r.swimTime : nil
+        row["status"] = finished || r.status == "WDR" ? r.status : nil
       }
       row["places"] =
-        !possible && r.status == nil && eventIsOver(m, candidate, clock) ? r.places.map(fields) : []
+        !possible && r.status == nil && over ? r.places.map(fields) : []
       if includePerson { row["swimmer"] = fields(person) }
       rows.append(row)
     }
