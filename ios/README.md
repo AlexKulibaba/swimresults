@@ -7,7 +7,7 @@ Open `SwimResults.xcodeproj` in Xcode and run the **SwimResults** scheme on an i
 - Use **+** in **Mediathek** to import a LENEX `.lef`, zipped `.lxf`, or World Aquatics JSON snapshot from Files. The last valid meet is retained on-device and restored on launch. Tap **Mediathek** at the root of any meet tab to return to its card. Swipe the card to share the saved file or delete the meet.
 - Use the native tabs **Meine Starts**, **Gefolgt**, **Zeitplan**, and **Suche**. Search for events, swimmers or clubs, follow them or set your own swimmer. Navigate from events to heats, lanes, completed swim details, comparisons and measured split gaps.
 - Use Replay to view a meet at a simulated local time; before a result is known the native domain projections withhold it. Switch back to current time to leave replay.
-- Live competitions require an explicitly configured compatible HTTPS World Aquatics endpoint (the API in `src/live/client.ts`). Open a competition from the library to download it. Revisions use SSE with conditional fetches, retaining the last usable snapshot when disconnected. No new proxy or organizer scraper is included.
+- Live competitions require an explicitly configured compatible HTTPS World Aquatics endpoint (the API in `src/live/client.ts`). Open a competition from the library to download it. Revisions use SSE with conditional fetches, retaining the last usable snapshot when disconnected. See the [container and physical-device replay runbook](../docs/world-aquatics-container.md) for a synthetic end-to-end check.
 
 ## Implementation
 

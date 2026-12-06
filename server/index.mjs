@@ -187,6 +187,16 @@ function serveStatic(req, res) {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
+  if (process.env.WA_REPLAY === "1") {
+    const { createReplayUpstream, REPLAY_STAGES } = await import("../scripts/wa-replay-upstream.mjs");
+    const replay = await createReplayUpstream({ competitionId: 5052 });
+    process.env.WA_UPSTREAM_BASE = replay.url;
+    process.on("SIGUSR2", () => {
+      const next = REPLAY_STAGES[REPLAY_STAGES.indexOf(replay.stage) + 1];
+      if (next) replay.setStage(next);
+      console.log(`${new Date().toISOString()} replay=${replay.stage}`);
+    });
+  }
   const server = http.createServer(async (req, res) => {
     const handled = await handleApiRequest(req, res);
     if (!handled) serveStatic(req, res);

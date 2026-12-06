@@ -62,13 +62,34 @@ const meetInFlight = new Map();
 /** @type {Map<number, SseRoom>} */
 const sseRooms = new Map();
 
+// A rate limit applies to this service, not just the viewer who triggered it.
+let retryAt = 0;
+let backoffMs = 0;
 async function fetchJson(url) {
+  if (Date.now() < retryAt) throw new Error("World Aquatics upstream is backing off");
   upstreamRequests += 1;
-  const res = await fetch(url, {
-    headers: { Accept: "application/json", "User-Agent": "Swimresults/1.0" },
-  });
-  if (!res.ok) throw new Error(`Upstream HTTP ${res.status} for ${url}`);
-  return res.json();
+  let res;
+  try {
+    res = await fetch(url, {
+      signal: AbortSignal.timeout(15_000),
+      headers: { Accept: "application/json", "User-Agent": "Swimresults/1.0" },
+    });
+    if (!res.ok) throw new Error(`Upstream HTTP ${res.status} for ${url}`);
+    const data = await res.json();
+    if (Date.now() >= retryAt) {
+      retryAt = 0;
+      backoffMs = 0;
+    }
+    return data;
+  } catch (error) {
+    if (!res || res.status === 429 || res.status >= 500) {
+      const retry = res?.headers.get("retry-after");
+      const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry ?? "") - Date.now();
+      if (Date.now() >= retryAt) backoffMs = Math.min(300_000, Math.max(pollIntervalMs(), backoffMs * 2));
+      retryAt = Math.max(retryAt, Date.now() + Math.max(backoffMs, delay || 0));
+    }
+    throw error;
+  }
 }
 
 function isCompetitionLiveWindow(competition) {

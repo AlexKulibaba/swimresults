@@ -103,6 +103,25 @@ describe("shared World Aquatics polling", () => {
     expect(inbox[1]!.etag).not.toBe(inbox[0]!.etag);
   });
 
+  it("honors Retry-After across concurrent viewers and meets", async () => {
+    const now = vi.spyOn(Date, "now");
+    const start = Date.now();
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+    );
+    try {
+      await expect(getWorldAquaticsSnapshot(competitionId)).rejects.toThrow("429");
+      now.mockReturnValue(start + 59_000);
+      await expect(getWorldAquaticsSnapshot(competitionId + 1)).rejects.toThrow("backing off");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(start + 61_000);
+      expect((await getWorldAquaticsSnapshot(competitionId)).etag).toBeTruthy();
+    } finally {
+      now.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
   it("lets viewer refreshes reach upstream at most once per live TTL", async () => {
     await getWorldAquaticsSnapshot(competitionId, { viewerRefresh: true });
     const before = upstream.requests;
