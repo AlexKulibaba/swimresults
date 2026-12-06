@@ -547,50 +547,38 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     navigationController?.pushViewController(rowsController(title, rows), animated: true)
   }
   private func person(_ s: Fields) -> String { "\(s["firstName"] ?? "") \(s["lastName"] ?? "")" }
-  private func time(_ value: Any?) -> String {
-    guard let n = (value as? NSNumber)?.intValue else { return "–" }
-    return String(
-      format: "%@%d:%02d.%02d", n < 0 ? "−" : "", abs(n) / 6000, abs(n) / 100 % 60, abs(n) % 100)
-  }
   private func detail(_ id: String, _ event: String) {
-    guard let d = engine.query("swimDetail", [id, event, clock]) as? Fields else { return }
-    var rows = [
-      Row(
-        title: d["status"] as? String ?? time(d["swimTime"]),
-        detail: "Result · entry \(time(d["entryTime"]))")
-    ]
-    rows += (d["places"] as? [Fields] ?? []).map {
-      Row(title: "Place \($0["place"] ?? "")", detail: $0["group"] as? String ?? "")
-    }
-    for (key, label) in [
-      ("prelimTime", "Prelim"), ("reactionTime", "Reaction"),
-      ("differenceFromEntryTime", "Difference from entry"),
-    ] where d[key] is NSNumber { rows.append(Row(title: label, detail: time(d[key]))) }
-    rows += (d["splits"] as? [Fields] ?? []).map {
-      Row(
-        title: "\($0["to"] ?? "") m · \(time($0["cumulative"]))",
-        detail: "Segment \(time($0["segment"]))")
-    }
+    guard engine.query("swimDetail", [id, event, clock]) is Fields else { return }
     let ref = ["swimmerId": id, "eventId": event]
-    rows.append(
-      Row(title: "Compare swims", detail: "Same stroke and distance") { [weak self] in
-        guard let self else { return }
-        let others = engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []
-        show(
-          "Compare with",
-          others.map { other in
-            let s = other["swimmer"] as? Fields ?? [:]
-            return Row(title: self.person(s), detail: self.time(other["swimTime"])) { [weak self] in
-              guard let self,
-                let c = engine.query(
-                  "compareSwims",
-                  [ref, ["swimmerId": s["id"], "eventId": other["eventId"]], clock]) as? Fields
-              else { return }
-              navigationController?.pushViewController(SplitComparisonController(c), animated: true)
-            }
-          })
-      })
-    show(d["eventName"] as? String ?? "Swim", rows)
+    let vc = SwimDetailViewController(load: { [weak self] in
+      guard let self else { return nil }
+      return engine.query("swimDetail", [id, event, clock]) as? Fields
+    })
+    let schedule = engine.query("swimmerSchedule", [id, clock]) as? Fields
+    let heatID = (schedule?["swims"] as? [Fields])?.first { $0["eventId"] as? String == event }?["heatId"] as? String
+    vc.canOpenHeat = heatID != nil
+    vc.canCompare = !(engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []).isEmpty
+    vc.onHeat = { [weak self] in if let heatID { self?.showHeat(event, heatID) } }
+    vc.onProfile = { [weak self] swimmer in self?.showSwimmer(swimmer) }
+    vc.onCompare = { [weak self] in
+      guard let self else { return }
+      let others = engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []
+      show(
+        "Vergleichen mit",
+        others.map { other in
+          let s = other["swimmer"] as? Fields ?? [:]
+          let round = DisplayFormat.roundName(other["round"] as? String ?? "")
+          return Row(title: self.person(s), detail: "\(DisplayFormat.time(other["swimTime"] as? Int)) · \(round)") { [weak self] in
+            guard let self,
+              let c = engine.query(
+                "compareSwims",
+                [ref, ["swimmerId": s["id"], "eventId": other["eventId"]], clock]) as? Fields
+            else { return }
+            navigationController?.pushViewController(SplitComparisonController(c), animated: true)
+          }
+        })
+    }
+    navigationController?.pushViewController(vc, animated: true)
   }
   private func heatsController(_ id: String) -> HeatsOverviewController {
     let vc = HeatsOverviewController(load: { [weak self] in
