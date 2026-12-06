@@ -1,3 +1,4 @@
+import CoreMotion
 import UIKit
 
 /// Metallic rank tiers matching the web app's brushed foil / anodized placement styling.
@@ -119,108 +120,290 @@ func shortPlacementGroup(_ group: String) -> String {
     .trimmingCharacters(in: .whitespaces)
 }
 
-/// Brushed metallic foil surface with bevel hairlines and a subtle diagonal sheen sweep.
+/// Brushed metallic foil with a shared, ambient light direction.
 final class MetallicPlateView: UIView {
+  static var reactiveEnabled = true {
+    didSet { MetallicLightSource.shared.updateObservers() }
+  }
+
+  private static let restingLight = CGPoint(x: 0.2, y: -0.2)
+  private static let brushedGrain: CGImage? = {
+    let size = 64
+    var seed: UInt32 = 41
+    var pixels = [UInt8]()
+    pixels.reserveCapacity(size * size)
+    // Constant luminance along each row keeps the brush marks seamless horizontally.
+    for _ in 0..<size {
+      seed = 1_664_525 &* seed &+ 1_013_904_223
+      pixels.append(contentsOf: repeatElement(UInt8(seed >> 24), count: size))
+    }
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+    return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 8,
+                   bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
+                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }()
+
   private let tier: PlacementTier
-  private let baseGradient = CAGradientLayer()
+  private let angle145: Bool
+  private let baseLayer = CAGradientLayer()
+  private let grainLayer = CALayer()
   private let sheenLayer = CAGradientLayer()
-  private let topHighlight = CALayer()
-  private let bottomShade = CALayer()
-  private var didStartAnimation = false
+  private let topBevel = CALayer()
+  private let bottomBevel = CALayer()
+  private var reactsToLight = false
+  private var tracksScroll = false
+  private var tilt = CGPoint.zero
+  private var renderedLight: CGPoint?
+  private weak var scrollView: UIScrollView?
+  private var scrollObservation: NSKeyValueObservation?
 
   init(tier: PlacementTier, angle145: Bool = true) {
     self.tier = tier
+    self.angle145 = angle145
     super.init(frame: .zero)
     clipsToBounds = true
-    guard tier.isMetallic else {
-      backgroundColor = .tertiarySystemFill
-      return
+    baseLayer.locations = tier.isMetallic ? tier.gradientLocations : [0, 0.32, 0.68, 1]
+    grainLayer.contents = Self.brushedGrain
+
+    let peak = tier.isMetallic ? tier.shimmerAlpha : 0.12
+    sheenLayer.colors = [0, peak * 0.32, peak, peak * 0.13, 0].map {
+      UIColor.white.withAlphaComponent($0).cgColor
     }
-
-    baseGradient.colors = tier.gradientColors.map(\.cgColor)
-    baseGradient.locations = tier.gradientLocations
-    baseGradient.startPoint = angle145 ? CGPoint(x: 0.1, y: 0) : CGPoint(x: 0, y: 0)
-    baseGradient.endPoint = angle145 ? CGPoint(x: 0.9, y: 1) : CGPoint(x: 1, y: 1)
-    layer.insertSublayer(baseGradient, at: 0)
-
-    let peak = UIColor.white.withAlphaComponent(tier.shimmerAlpha).cgColor
-    let clear = UIColor.white.withAlphaComponent(0).cgColor
-    sheenLayer.colors = [clear, clear, peak, clear, clear]
-    sheenLayer.locations = [0, 0.38, 0.5, 0.62, 1]
-    sheenLayer.startPoint = CGPoint(x: 0, y: 0.15)
-    sheenLayer.endPoint = CGPoint(x: 1, y: 0.85)
-    layer.insertSublayer(sheenLayer, above: baseGradient)
-
-    topHighlight.backgroundColor = UIColor.white.withAlphaComponent(tier.topHighlightAlpha).cgColor
-    bottomShade.backgroundColor = UIColor.black.withAlphaComponent(tier.bottomShadeAlpha).cgColor
-    layer.addSublayer(topHighlight)
-    layer.addSublayer(bottomShade)
+    topBevel.backgroundColor = UIColor.white.withAlphaComponent(tier.isMetallic ? tier.topHighlightAlpha : 0.20).cgColor
+    bottomBevel.backgroundColor = UIColor.black.withAlphaComponent(tier.isMetallic ? tier.bottomShadeAlpha : 0.08).cgColor
+    for surface in [baseLayer, grainLayer, sheenLayer, topBevel, bottomBevel] {
+      layer.addSublayer(surface)
+    }
+    updateFinishColors()
+    updateLight()
+    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: MetallicPlateView, _) in
+      view.updateFinishColors()
+    }
   }
 
   required init?(coder: NSCoder) { fatalError() }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    guard tier.isMetallic, bounds.width > 0, bounds.height > 0 else { return }
+    guard bounds.width > 0, bounds.height > 0 else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    baseGradient.frame = bounds
-    let sheenWidth = max(bounds.width, bounds.height) * 2.2
-    sheenLayer.frame = CGRect(x: -sheenWidth, y: -bounds.height * 0.25,
-                              width: sheenWidth, height: bounds.height * 1.5)
+    baseLayer.frame = bounds
+    grainLayer.frame = bounds
+    sheenLayer.frame = bounds
+    // The sheen is 20° off vertical in physical space, regardless of plate aspect ratio.
+    let angle = CGFloat.pi / 9
+    let span = bounds.width * cos(angle) + bounds.height * sin(angle)
+    let dx = span * cos(angle) / (2 * bounds.width)
+    let dy = span * sin(angle) / (2 * bounds.height)
+    sheenLayer.startPoint = CGPoint(x: 0.5 - dx, y: 0.5 - dy)
+    sheenLayer.endPoint = CGPoint(x: 0.5 + dx, y: 0.5 + dy)
     let px = 1 / max(traitCollection.displayScale, 1)
-    topHighlight.frame = CGRect(x: 0, y: 0, width: bounds.width, height: px)
-    bottomShade.frame = CGRect(x: 0, y: bounds.height - px, width: bounds.width, height: px)
+    topBevel.frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: px)
+    bottomBevel.frame = CGRect(x: bounds.minX, y: bounds.maxY - px, width: bounds.width, height: px)
     CATransaction.commit()
-    updateAnimation()
+    updateScrollObservation()
+    updateLight()
+    if window != nil { MetallicLightSource.shared.updateMotionState() }
+  }
+
+  override var isHidden: Bool {
+    didSet {
+      if oldValue != isHidden, window != nil { MetallicLightSource.shared.updateMotionState() }
+    }
+  }
+
+  override var alpha: CGFloat {
+    didSet {
+      if (oldValue > 0.01) != (alpha > 0.01), window != nil { MetallicLightSource.shared.updateMotionState() }
+    }
+  }
+
+  private var isVisibleInWindow: Bool {
+    guard let window, !isHidden, alpha > 0.01, !bounds.isEmpty else { return false }
+    var view: UIView? = superview
+    while let current = view {
+      if current.isHidden || current.alpha <= 0.01 { return false }
+      view = current.superview
+    }
+    return convert(bounds, to: window).intersects(window.bounds)
+  }
+
+  override func willMove(toWindow newWindow: UIWindow?) {
+    if let window, window !== newWindow {
+      configureLight(reactive: false, tracksScroll: false, tilt: .zero)
+      MetallicLightSource.shared.remove(self)
+    }
+    super.willMove(toWindow: newWindow)
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window != nil {
-      updateAnimation()
-    } else {
-      sheenLayer.removeAnimation(forKey: "metallicSheen")
-      didStartAnimation = false
+    if window != nil { MetallicLightSource.shared.add(self) }
+  }
+
+  private func updateFinishColors() {
+    // Keep non-medal placements neutral and readable against their existing secondary labels.
+    let neutral: [UIColor] = [.quaternarySystemFill, .tertiarySystemFill, .secondarySystemFill, .tertiarySystemFill]
+    let colors = tier.isMetallic ? tier.gradientColors : neutral
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    baseLayer.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
+    grainLayer.opacity = traitCollection.userInterfaceStyle == .dark ? 0.04 : 0.06
+    CATransaction.commit()
+  }
+
+  private func configureLight(reactive: Bool, tracksScroll: Bool, tilt: CGPoint) {
+    reactsToLight = reactive
+    self.tracksScroll = tracksScroll
+    updateScrollObservation()
+    receiveTilt(tilt)
+  }
+
+  private func updateScrollObservation() {
+    var ancestor = tracksScroll ? superview : nil
+    while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+    let nearestScrollView = ancestor as? UIScrollView
+    if nearestScrollView === scrollView, (nearestScrollView != nil) == (scrollObservation != nil) { return }
+    scrollObservation = nil
+    scrollView = nearestScrollView
+    scrollObservation = nearestScrollView?.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        MetallicLightSource.shared.updateMotionState()
+        self.updateLight()
+      }
     }
   }
 
-  private func updateAnimation() {
-    guard tier.isMetallic, window != nil, bounds.width > 0 else { return }
-    if UIAccessibility.isReduceMotionEnabled {
-      sheenLayer.removeAnimation(forKey: "metallicSheen")
-      sheenLayer.isHidden = true
-      didStartAnimation = false
-      return
-    }
-    sheenLayer.isHidden = false
-    guard !didStartAnimation else { return }
-    didStartAnimation = true
+  private func receiveTilt(_ tilt: CGPoint) {
+    self.tilt = tilt
+    updateLight()
+  }
 
-    // Slow, subtle glint sweep followed by a calm pause so badges feel machined, not flashy.
-    let travel = bounds.width + sheenLayer.bounds.width
-    let sweep = CAKeyframeAnimation(keyPath: "transform.translation.x")
-    sweep.values = [0, 0, travel, travel]
-    sweep.keyTimes = [0, 0.62, 0.88, 1.0]
-    sweep.timingFunctions = [
-      CAMediaTimingFunction(name: .linear),
-      CAMediaTimingFunction(name: .easeInEaseOut),
-      CAMediaTimingFunction(name: .linear),
-    ]
-    sweep.duration = 6.0
-    sweep.repeatCount = .infinity
-    sweep.isRemovedOnCompletion = false
-    // Offset slightly per tier so adjacent badges don't flash in lockstep.
-    let phaseOffset: CFTimeInterval
-    switch tier {
-    case .gold: phaseOffset = 0.0
-    case .silver: phaseOffset = 1.4
-    case .bronze: phaseOffset = 2.8
-    case .top8: phaseOffset = 4.1
-    case .other: phaseOffset = 0.0
+  private func updateLight() {
+    var light = Self.restingLight
+    if reactsToLight, let window, window.bounds.height > 0 {
+      let windowBounds = window.bounds
+      let centerY = convert(bounds, to: window).midY
+      let screenY = Self.clamp((centerY - windowBounds.minY) / windowBounds.height * 2 - 1)
+      light = CGPoint(x: tilt.x, y: Self.clamp(tilt.y + 0.35 * screenY))
     }
-    sweep.beginTime = CACurrentMediaTime() - phaseOffset
-    sheenLayer.add(sweep, forKey: "metallicSheen")
+    if let renderedLight {
+      let tolerance: CGFloat = reactsToLight ? 0.005 : 0
+      if abs(light.x - renderedLight.x) <= tolerance && abs(light.y - renderedLight.y) <= tolerance { return }
+    }
+    renderedLight = light
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let inset: CGFloat = angle145 ? 0.1 : 0
+    baseLayer.startPoint = CGPoint(x: inset + 0.07 * light.x, y: 0.08 * light.y)
+    baseLayer.endPoint = CGPoint(x: 1 - inset + 0.07 * light.x, y: 1 + 0.08 * light.y)
+    let center = 0.5 + 0.14 * light.x + 0.08 * light.y
+    sheenLayer.locations = [-0.24, -0.12, 0, 0.065, 0.20].map { NSNumber(value: Double(center + $0)) }
+    topBevel.opacity = Float(0.85 - 0.15 * light.y)
+    bottomBevel.opacity = Float(0.85 + 0.15 * light.y)
+    CATransaction.commit()
+  }
+
+  private static func clamp(_ value: CGFloat) -> CGFloat { min(max(value, -1), 1) }
+
+  @MainActor
+  private final class MetallicLightSource {
+    static let shared = MetallicLightSource()
+
+    private let motion = CMMotionManager()
+    private let observers = NSHashTable<MetallicPlateView>.weakObjects()
+    private var appIsActive = UIApplication.shared.applicationState == .active
+    private var reference: (roll: Double, pitch: Double)?
+    private var filteredTilt = CGPoint.zero
+    private var motionGeneration = 0
+
+    private init() {
+      motion.deviceMotionUpdateInterval = 1.0 / 30.0
+      let notifications = NotificationCenter.default
+      notifications.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+      notifications.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+      notifications.addObserver(self, selector: #selector(updateObservers), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    func add(_ plate: MetallicPlateView) {
+      observers.add(plate)
+      let reactive = isReactive
+      plate.configureLight(reactive: reactive, tracksScroll: reactive, tilt: filteredTilt)
+      updateMotionState()
+    }
+
+    func remove(_ plate: MetallicPlateView) {
+      observers.remove(plate)
+      updateMotionState()
+    }
+
+    func updateMotionState() {
+      let hasVisible = isReactive && motion.isDeviceMotionAvailable && observers.allObjects.contains { $0.isVisibleInWindow }
+      if hasVisible { startMotionIfNeeded() } else { stopMotion() }
+    }
+
+    @objc private func didBecomeActive() {
+      appIsActive = true
+      updateObservers()
+    }
+
+    @objc private func willResignActive() {
+      appIsActive = false
+      updateObservers()
+    }
+
+    private var isReactive: Bool {
+      MetallicPlateView.reactiveEnabled && appIsActive && UIApplication.shared.applicationState == .active
+        && !UIAccessibility.isReduceMotionEnabled
+    }
+
+    @objc func updateObservers() {
+      let plates = observers.allObjects
+      let reactive = !plates.isEmpty && isReactive
+      for plate in plates {
+        plate.configureLight(reactive: reactive, tracksScroll: reactive, tilt: filteredTilt)
+      }
+      updateMotionState()
+    }
+
+    private func startMotionIfNeeded() {
+      guard !motion.isDeviceMotionActive else { return }
+      motionGeneration += 1
+      let generation = motionGeneration
+      motion.startDeviceMotionUpdates(to: .main) { [weak self] sample, _ in
+        MainActor.assumeIsolated {
+          guard let self, self.motionGeneration == generation, let sample else { return }
+          self.receiveAttitude(sample.attitude)
+        }
+      }
+    }
+
+    private func stopMotion() {
+      if motion.isDeviceMotionActive {
+        motionGeneration += 1
+        motion.stopDeviceMotionUpdates()
+      }
+      reference = nil
+      filteredTilt = .zero
+    }
+
+    private func receiveAttitude(_ attitude: CMAttitude) {
+      let visiblePlates = observers.allObjects.filter { $0.isVisibleInWindow }
+      guard !visiblePlates.isEmpty else { stopMotion(); return }
+      if reference == nil { reference = (attitude.roll, attitude.pitch) }
+      guard let reference else { return }
+      let roll = (attitude.roll - reference.roll).remainder(dividingBy: 2 * .pi)
+      let pitch = attitude.pitch - reference.pitch
+      let targetX = MetallicPlateView.clamp(CGFloat(roll / 0.45))
+      let targetY = MetallicPlateView.clamp(CGFloat(pitch / 0.45))
+      filteredTilt.x += 0.14 * (targetX - filteredTilt.x)
+      filteredTilt.y += 0.14 * (targetY - filteredTilt.y)
+      for plate in visiblePlates { plate.receiveTilt(filteredTilt) }
+    }
   }
 }
 
