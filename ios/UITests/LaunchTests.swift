@@ -117,6 +117,28 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse(first.isSelected)
     }
 
+    func testSearchOffersProfileSetup() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-me", "ui-test-no-matching-swimmer"]
+        app.launch()
+        let search = app.tabBars.buttons["Suche"]
+        guard search.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet with swimmers first.") }
+        search.tap()
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.exists)
+        let setup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mein Profil festlegen")).firstMatch
+        XCTAssertTrue(setup.waitForExistence(timeout: 5))
+        setup.tap()
+        field.typeText("zzzznomatchzzzz")
+        let swimmerScope = app.segmentedControls.buttons["Schwimmer"]
+        XCTAssertTrue(swimmerScope.isSelected)
+        let emptyResult = app.tables.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Keine Ergebnisse")).firstMatch
+        XCTAssertTrue(emptyResult.waitForExistence(timeout: 5))
+        XCTAssertFalse(setup.exists)
+    }
+
     func testMeetTabsKeepTheirNavigation() throws {
         let app = XCUIApplication()
         app.launch()

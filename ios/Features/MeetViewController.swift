@@ -363,7 +363,18 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       if !items.isEmpty { groups.append(.init(title: title, items: items)) }
     }
     if query.isEmpty {
-      add("Suche", [.init(title: "Wettkampf durchsuchen", detail: "Suche nach einem Namen, einer Strecke oder einer WK-Nummer.")])
+      var suggestions: [MeetSearchPage.Item] = [
+        .init(title: "Wettkampf durchsuchen", detail: "Suche nach einem Namen, einer Strecke oder einer WK-Nummer."),
+      ]
+      if (scope == .all || scope == .swimmers), !engine.meet.swimmers.isEmpty {
+        let swimmer = defaults.string(forKey: "me").flatMap { engine.query("findSwimmer", [$0]) as? Fields }
+        if swimmer == nil {
+          suggestions.append(.init(title: "Mein Profil festlegen",
+            detail: "Suche deinen Namen und wähle im Profil „Das bin ich“.",
+            open: { [weak self] in self?.beginProfileSearch() }))
+        }
+      }
+      add("Suche", suggestions)
     }
     if !query.isEmpty && (scope == .all || scope == .swimmers) {
       let followed = Set(follows("swimmers"))
@@ -417,6 +428,13 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       add("Suche", [.init(title: "Keine Ergebnisse", detail: "Probiere einen anderen Suchbegriff oder wähle einen anderen Bereich.")])
     }
     return groups
+  }
+
+  private func beginProfileSearch() {
+    search.isActive = true
+    search.searchBar.selectedScopeButtonIndex = MeetSearchPage.Scope.swimmers.rawValue
+    search.searchBar.searchTextField.becomeFirstResponder()
+    reloadRows()
   }
 
   private func toggleSearchFollow(_ key: String, kind: String) {
