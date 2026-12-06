@@ -325,7 +325,21 @@ private final class TotalResultCell: UITableViewCell {
     if first { corners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }
     if last { corners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
     card.layer.maskedCorners = corners
-    card.addArrangedSubview(DS.stack([cap, content], axis: .horizontal))
+    let row = DS.stack([cap, content], axis: .horizontal)
+    card.addArrangedSubview(row)
+    if highlight != .none {
+      let accent = UIView()
+      accent.backgroundColor = signal.ink
+      accent.isUserInteractionEnabled = false
+      accent.translatesAutoresizingMaskIntoConstraints = false
+      row.addSubview(accent)
+      NSLayoutConstraint.activate([
+        accent.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+        accent.topAnchor.constraint(equalTo: row.topAnchor),
+        accent.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+        accent.widthAnchor.constraint(equalToConstant: 3),
+      ])
+    }
     if !last {
       let rule = UIView()
       rule.backgroundColor = DS.Color.borderSubtle
