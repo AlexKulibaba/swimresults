@@ -8,6 +8,7 @@
  *   - Static Vite frontend from `dist/` with SPA fallback
  */
 import { createReadStream, existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import http from "node:http";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -155,7 +156,13 @@ export async function handleApiRequest(req, res) {
   return true;
 }
 
-function serveStatic(req, res) {
+const SHARE_META = `
+    <meta property="og:title" content="SwimResults — Starts ansehen" />
+    <meta property="og:description" content="Wettkampf-Starts, Laufzeiten und Live-Ergebnisse in SwimResults öffnen." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />`;
+
+async function serveStatic(req, res) {
   if (!existsSync(DIST_DIR)) {
     res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Frontend build not found. Run `npm run build` first.");
@@ -163,6 +170,20 @@ function serveStatic(req, res) {
   }
 
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  if (url.pathname === "/s" || url.pathname === "/s/") {
+    let html;
+    try {
+      html = await readFile(join(DIST_DIR, "index.html"), "utf8");
+    } catch {
+      res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Frontend build not found. Run `npm run build` first.");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": MIME_TYPES[".html"], "Cache-Control": "no-cache" });
+    res.end(html.replace("</head>", `${SHARE_META}\n  </head>`));
+    return;
+  }
+
   const relPath = decodeURIComponent(url.pathname).replace(/^\/+/, "");
   const candidate = resolve(DIST_DIR, relPath);
 
@@ -199,7 +220,7 @@ if (isMain) {
   }
   const server = http.createServer(async (req, res) => {
     const handled = await handleApiRequest(req, res);
-    if (!handled) serveStatic(req, res);
+    if (!handled) await serveStatic(req, res);
   });
 
   server.listen(PORT, HOST, () => {

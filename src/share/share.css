@@ -1,0 +1,69 @@
+.share-page {
+  width: min(100%, 42rem);
+  margin-inline: auto;
+  padding: 1rem clamp(0.75rem, 3vw, 1.5rem) 2rem;
+  display: grid;
+  gap: 1rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.share-toolbar, .share-heading, .share-facts, .share-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+}
+
+.share-toolbar, .share-heading { justify-content: space-between; }
+.share-heading { margin-bottom: 0.75rem; }
+.share-page h1, .share-page h2, .share-page h3 { margin: 0; line-height: 1.2; }
+.share-page h1 { font-size: clamp(1.75rem, 6vw, 2.5rem); }
+.share-page h2 { font-size: 1.15rem; }
+.share-page h3 { font-size: 0.97rem; }
+.share-identity p { margin: 0 0 0.25rem; font-weight: 600; }
+.share-facts, .share-card p { color: var(--text-secondary); }
+.share-identity .share-facts { margin-top: 0.35rem; }
+
+.share-card {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--card-shadow), var(--card-highlight);
+}
+
+.share-day { padding: 0; }
+.share-day + .share-day { margin-top: 0.6rem; }
+.share-day > h3 { padding: 0.65rem 0.75rem; }
+.share-day ul { list-style: none; padding: 0; margin: 0; }
+.share-start {
+  display: grid;
+  grid-template-columns: 3.2rem minmax(0, 1fr) minmax(0, 6rem);
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.share-start__slot time { font-weight: 700; }
+.share-start__slot small, .share-start__times small { display: block; color: var(--text-secondary); }
+.share-start .share-facts { font-size: 0.8rem; margin-top: 0.25rem; }
+.share-start__times { text-align: right; }
+.share-start__times b { white-space: nowrap; }
+.share-start__status { color: var(--error); display: block; }
+
+.share-page .share-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.share-page .share-action--primary { background: var(--accent-soft); color: var(--accent); }
+.share-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

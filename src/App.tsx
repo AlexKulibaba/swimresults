@@ -9,6 +9,7 @@ import {
   type LiveSource,
 } from "./live/client";
 import type { Meet } from "./meet";
+import { SharePage } from "./share/SharePage";
 import { FollowsProvider } from "./ui/follows";
 import { MeetScreen, type LiveSyncState } from "./ui/MeetScreen";
 import { OpenMeetScreen } from "./ui/OpenMeetScreen";
@@ -23,6 +24,11 @@ const DevComponents = import.meta.env.DEV
   : null;
 
 export function App() {
+  const path = window.location.pathname;
+  return path === "/s" || path === "/s/" ? <SharePage /> : <MeetApp />;
+}
+
+function MeetApp() {
   const isDevComponents = import.meta.env.DEV && window.location.pathname === "/dev/components";
   const storage = useMemo(() => indexedDbStorage(), []);
   const library = useMemo(() => createMeetLibrary(storage), [storage]);
