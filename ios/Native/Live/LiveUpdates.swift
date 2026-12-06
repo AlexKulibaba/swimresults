@@ -1,5 +1,17 @@
 import Foundation
 
+/// Live backends must use HTTPS. Debug builds also accept plain http on this machine, so the
+/// Simulator can follow a local replay (`scripts/wa-replay-upstream.mjs`) without a tunnel.
+func isAllowedLiveBackend(_ url: URL) -> Bool {
+  guard let host = url.host, url.user == nil, url.password == nil else { return false }
+  if url.scheme?.lowercased() == "https" { return true }
+  #if DEBUG
+    return url.scheme?.lowercased() == "http" && ["localhost", "127.0.0.1"].contains(host)
+  #else
+    return false
+  #endif
+}
+
 /// The backend announces revisions via SSE. Fetch full snapshots conditionally; a network
 /// failure leaves the last validated local version intact and marks it stale until a fetch
 /// succeeds again. Cancellation closes the stream.

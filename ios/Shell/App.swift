@@ -29,6 +29,10 @@ final class MeetLibraryViewController: UITableViewController, UIDocumentPickerDe
   private var openedETag: String?
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    // Opening a meet from the live list pops back here while the meet is being presented;
+    // only leaving the meet ends its live updates.
+    guard presentedViewController == nil || presentedViewController?.isBeingDismissed == true
+    else { return }
     updates?.stop()
     updates = nil
   }
@@ -81,7 +85,7 @@ final class MeetLibraryViewController: UITableViewController, UIDocumentPickerDe
     openedETag = nil
     if let id = engine.competitionID,
       let base = URL(string: UserDefaults.standard.string(forKey: "liveBackendBaseURL") ?? ""),
-      base.scheme == "https", base.host != nil
+      isAllowedLiveBackend(base)
     {
       let library = self.library
       updates = LiveUpdates(

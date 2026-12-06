@@ -68,7 +68,7 @@ final class LiveLibraryController: UITableViewController {
 
   private static func validBase(_ raw: String) -> URL? {
     guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-      url.scheme?.lowercased() == "https", url.host != nil, url.user == nil, url.password == nil
+      isAllowedLiveBackend(url)
     else { return nil }
     return url
   }
