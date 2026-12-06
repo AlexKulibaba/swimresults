@@ -1,3 +1,9 @@
+## Before starting work
+
+Run `./scripts/preflight.sh` to check Git status, build tools, and local fixtures. Preserve existing worktree changes. Upstream counts are based on the last fetch; run `git fetch` separately if you need fresh counts.
+
+To update Pi and Claude Code too, run `./scripts/preflight.sh --update-tools` from a standalone terminal before starting an agent session. The default preflight does not install or update anything.
+
 ## Agent skills
 
 ### Issue tracker
