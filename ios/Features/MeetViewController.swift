@@ -54,7 +54,37 @@ private enum MeetTab: Int, CaseIterable {
   }
 }
 
-final class MeetTabBarController: UITabBarController, UINavigationControllerDelegate {
+private enum MeetAppearance: String, CaseIterable {
+  case system, light, dark
+
+  var title: String {
+    switch self {
+    case .system: return "System"
+    case .light: return "Hell"
+    case .dark: return "Dunkel"
+    }
+  }
+
+  var symbol: String {
+    switch self {
+    case .system: return "circle.lefthalf.filled"
+    case .light: return "sun.max"
+    case .dark: return "moon"
+    }
+  }
+
+  var interfaceStyle: UIUserInterfaceStyle {
+    switch self {
+    case .system: return .unspecified
+    case .light: return .light
+    case .dark: return .dark
+    }
+  }
+}
+
+final class MeetTabBarController: UITabBarController, UINavigationControllerDelegate,
+  UIGestureRecognizerDelegate
+{
   private let engine: MeetEngine
   fileprivate let sourceURL: URL?
   /// Live connection line shown above every screen of a live meet; nil for meet files.
@@ -75,19 +105,114 @@ final class MeetTabBarController: UITabBarController, UINavigationControllerDele
     self.sourceURL = sourceURL
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
-    applyTheme()
+    overrideUserInterfaceStyle = appearance.interfaceStyle
     pages = MeetTab.allCases.map { MeetViewController(engine: engine, tab: $0, tabs: self) }
-    viewControllers = pages.map { page in
+    let navigationControllers = pages.map { page in
       let navigation = UINavigationController(rootViewController: page)
       navigation.delegate = self
-      navigation.tabBarItem = UITabBarItem(
-        title: page.section.title, image: UIImage(systemName: page.section.symbol),
-        tag: page.section.rawValue)
       return navigation
+    }
+    if #available(iOS 18.0, *) {
+      tabs = MeetTab.allCases.map { section -> UITab in
+        let navigation = navigationControllers[section.rawValue]
+        if section == .search {
+          let searchTab = UISearchTab { _ in navigation }
+          searchTab.title = section.title
+          if #available(iOS 26.0, *) { searchTab.automaticallyActivatesSearch = true }
+          return searchTab
+        }
+        return UITab(title: section.title, image: UIImage(systemName: section.symbol),
+                     identifier: section.symbol) { _ in navigation }
+      }
+    } else {
+      for (section, navigation) in zip(MeetTab.allCases, navigationControllers) {
+        navigation.tabBarItem = UITabBarItem(title: section.title, image: UIImage(systemName: section.symbol),
+                                            tag: section.rawValue)
+      }
+      viewControllers = navigationControllers
     }
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    let swipe = UIPanGestureRecognizer(target: self, action: #selector(swipeBetweenTabs(_:)))
+    swipe.maximumNumberOfTouches = 1
+    swipe.delegate = self
+    view.addGestureRecognizer(swipe)
+  }
+
+  private var activeTabIndex: Int? {
+    if #available(iOS 18.0, *) {
+      return tabs.firstIndex { $0 === selectedTab }
+    }
+    return selectedIndex
+  }
+
+  private func selectTab(at index: Int) {
+    if #available(iOS 18.0, *) {
+      selectedTab = tabs[index]
+    } else {
+      selectedIndex = index
+    }
+  }
+
+  private var swipeRootView: UIView? {
+    guard let index = activeTabIndex, index < MeetTab.search.rawValue,
+          presentedViewController == nil,
+          let navigation = pages[index].navigationController,
+          navigation.viewControllers.count == 1 else { return nil }
+    return pages[index].viewIfLoaded
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+          let root = swipeRootView, let index = activeTabIndex else { return false }
+    let velocity = pan.velocity(in: view)
+    let destination = index + (velocity.x < 0 ? 1 : -1)
+    guard abs(velocity.x) > abs(velocity.y) * 1.5,
+          (0..<MeetTab.search.rawValue).contains(destination) else { return false }
+    let location = pan.location(in: view)
+    let translation = pan.translation(in: view)
+    let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+    guard start.x >= 24, let hitView = view.hitTest(start, with: nil),
+          hitView.isDescendant(of: root) else { return false }
+    var ancestor: UIView? = hitView
+    while let candidate = ancestor {
+      if let scroll = candidate as? UIScrollView, scroll.isScrollEnabled {
+        let contentWidth = scroll.contentSize.width + scroll.adjustedContentInset.left
+          + scroll.adjustedContentInset.right
+        if scroll.alwaysBounceHorizontal || contentWidth > scroll.bounds.width + 1 {
+          return false
+        }
+      }
+      if candidate === root { break }
+      ancestor = candidate.superview
+    }
+    return true
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    guard let table = swipeRootView as? UITableView else { return false }
+    return other === table.panGestureRecognizer
+  }
+
+  @objc private func swipeBetweenTabs(_ pan: UIPanGestureRecognizer) {
+    guard pan.state == .ended, swipeRootView != nil, let index = activeTabIndex else { return }
+    let translation = pan.translation(in: view)
+    guard abs(translation.x) >= 48, abs(translation.x) > abs(translation.y) * 1.5 else { return }
+    let destination = index + (translation.x < 0 ? 1 : -1)
+    guard (0..<MeetTab.search.rawValue).contains(destination) else { return }
+    selectTab(at: destination)
+    guard !UIAccessibility.isReduceMotionEnabled,
+          let incoming = pages[destination].navigationController?.topViewController?.viewIfLoaded else { return }
+    incoming.transform = CGAffineTransform(translationX: translation.x < 0 ? 24 : -24, y: 0)
+    UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+      incoming.transform = .identity
+    }
+  }
 
   func setLiveState(_ state: LiveUpdates.State) {
     switch state {
@@ -97,8 +222,10 @@ final class MeetTabBarController: UITabBarController, UINavigationControllerDele
       let time = since.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) }
       prompt = "Offline · " + (time.map { "Stand \($0)" } ?? "letzter bekannter Stand")
     }
-    for case let navigation as UINavigationController in viewControllers ?? [] {
-      for controller in navigation.viewControllers { controller.navigationItem.prompt = prompt }
+    for page in pages {
+      for controller in page.navigationController?.viewControllers ?? [] {
+        controller.navigationItem.prompt = prompt
+      }
     }
   }
 
@@ -121,41 +248,44 @@ final class MeetTabBarController: UITabBarController, UINavigationControllerDele
       let id = swimmer["id"] as? String {
       pages[tab.rawValue].focusFollowedSwimmer(id: id)
     }
-    selectedIndex = tab.rawValue
+    selectTab(at: tab.rawValue)
   }
 
-  fileprivate func showSearch() { selectedIndex = MeetTab.search.rawValue }
+  fileprivate func showSearch() { selectTab(at: MeetTab.search.rawValue) }
 
-  fileprivate func toggleTheme() {
-    let current = UserDefaults.standard.string(forKey: "meetTheme") ?? "system"
-    let next = current == "system" ? "dark" : (current == "dark" ? "light" : "system")
-    UserDefaults.standard.set(next, forKey: "meetTheme")
-    applyTheme()
+  fileprivate var appearance: MeetAppearance {
+    MeetAppearance(rawValue: UserDefaults.standard.string(forKey: "meetTheme") ?? "") ?? .system
   }
 
-  private func applyTheme() {
-    switch UserDefaults.standard.string(forKey: "meetTheme") {
-    case "dark": overrideUserInterfaceStyle = .dark
-    case "light": overrideUserInterfaceStyle = .light
-    default: overrideUserInterfaceStyle = .unspecified
-    }
+  fileprivate func setAppearance(_ appearance: MeetAppearance) {
+    UserDefaults.standard.set(appearance.rawValue, forKey: "meetTheme")
+    overrideUserInterfaceStyle = appearance.interfaceStyle
+    for page in pages { page.updateOptionsMenu() }
   }
 
-  fileprivate func toggleReplay() {
-    if replayDate != nil {
-      setReplayDate(nil)
+  fileprivate func showReplay() {
+    guard presentedViewController == nil else { return }
+    let date: Date
+    if let replayDate {
+      date = replayDate
     } else {
       let first = engine.meet.sessions.sorted {
         ($0.date, $0.daytime ?? "") < ($1.date, $1.daytime ?? "")
       }.first
       let start = (first?.date ?? engine.meet.summary.firstDay) + "T" + (first?.daytime ?? "08:00")
-      setReplayDate(formatter.date(from: String(start.prefix(16))) ?? Date())
+      date = formatter.date(from: String(start.prefix(16))) ?? Date()
+      setReplayDate(date)
     }
+    let sheet = ReplaySheetController(date: date) { [weak self] in self?.setReplayDate($0) }
+    present(sheet, animated: true)
   }
 
   fileprivate func setReplayDate(_ date: Date?) {
     replayDate = date
     for page in pages { page.refreshReplay() }
+    if date == nil, let sheet = presentedViewController as? ReplaySheetController {
+      sheet.dismiss(animated: true)
+    }
   }
 }
 
@@ -165,13 +295,12 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   private weak var tabs: MeetTabBarController?
   private let searchPage = MeetSearchPage()
   private let search = UISearchController(searchResultsController: nil)
-  private let clockPicker = UIDatePicker()
-  private var replayControls: UIStackView?
   private let headerStack = UIStackView()
   private let startsView = MeetStartsView()
   private let schedulePage = MeetSchedulePage()
   private var hasStartsPage: Bool { section == .myStarts || section == .following }
-  private var replayButton: UIBarButtonItem?
+  private var optionsButton: UIBarButtonItem?
+  private let replayPill = UIButton(type: .system)
   private var tick: Timer?
   func refreshSnapshot() {
     if isViewLoaded { reloadRows() }
@@ -184,14 +313,9 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   }
   func refreshReplay() {
     guard isViewLoaded else { return }
-    updateReplayControls()
-    reloadRows()
-    for vc in navigationController?.viewControllers ?? [] {
-      if let profile = vc as? ProfileViewController { profile.refresh() }
-      (vc as? TotalResultsViewController)?.refresh()
-    }
-    (navigationController?.topViewController as? HeatDetailController)?.refresh()
-    (navigationController?.topViewController as? HeatsOverviewController)?.refresh()
+    updateOptionsMenu()
+    updateReplayPill()
+    refreshSnapshot()
   }
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
@@ -274,20 +398,25 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       search.hidesNavigationBarDuringPresentation = false
       search.searchBar.placeholder = "Schwimmer, Vereine, Wettkämpfe"
     }
-    navigationItem.leftBarButtonItem = UIBarButtonItem(
-      title: "Mediathek", primaryAction: UIAction { [weak self] _ in
-        self?.tabs?.dismiss(animated: true)
+    let library = UIBarButtonItem(
+      image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { [weak self] _ in
+        guard let tabs = self?.tabs else { return }
+        (tabs.presentingViewController ?? tabs).dismiss(animated: true)
       })
-    let replay = UIBarButtonItem(
-      image: UIImage(systemName: "clock.arrow.circlepath"),
-      primaryAction: UIAction { [weak self] _ in self?.tabs?.toggleReplay() })
-    replayButton = replay
-    navigationItem.rightBarButtonItems = [
-      UIBarButtonItem(
-        image: UIImage(systemName: "circle.lefthalf.filled"),
-        primaryAction: UIAction(title: "Theme") { [weak self] _ in self?.tabs?.toggleTheme() }),
-      replay,
-    ]
+    library.accessibilityLabel = "Mediathek"
+    navigationItem.leftBarButtonItem = library
+    let options = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: nil)
+    options.accessibilityLabel = "Optionen"
+    optionsButton = options
+    replayPill.accessibilityLabel = "Replay anpassen"
+    replayPill.accessibilityIdentifier = "meet-replay-pill"
+    replayPill.addAction(UIAction { [weak self] _ in self?.openReplay() }, for: .touchUpInside)
+    replayPill.menu = UIMenu(children: [returnToLiveAction()])
+    replayPill.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Zurück zu Live") { [weak self] _ in
+      self?.tabs?.setReplayDate(nil)
+      return true
+    }]
+    if hasStartsPage || section == .schedule { tableView.tableHeaderView = headerStack }
     refreshReplay()
   }
   override func viewDidLayoutSubviews() {
@@ -304,45 +433,68 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     headerStack.frame.size = fitted
     tableView.tableHeaderView = headerStack
   }
-  private func updateReplayControls() {
-    let date = tabs?.replayDate
-    replayButton?.accessibilityLabel = date == nil ? "Replay" : "Use current time"
-    replayButton?.tintColor = date == nil ? nil : .systemOrange
-    guard let date else {
-      replayControls?.isHidden = true
-      tableView.tableHeaderView = hasStartsPage || section == .schedule ? headerStack : nil
+  fileprivate func updateOptionsMenu() {
+    guard let tabs, let optionsButton else { return }
+    let appearance = UIMenu(title: "Darstellung", options: .displayInline, children:
+      MeetAppearance.allCases.map { appearance in
+        UIAction(title: appearance.title, image: UIImage(systemName: appearance.symbol),
+                 state: tabs.appearance == appearance ? .on : .off) { [weak tabs] _ in
+          tabs?.setAppearance(appearance)
+        }
+      })
+    let isReplaying = tabs.replayDate != nil
+    var replayActions = [UIAction(title: isReplaying ? "Replay anpassen…" : "Uhrzeit simulieren…",
+                                  image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
+      self?.openReplay()
+    }]
+    if isReplaying {
+      replayActions.append(returnToLiveAction())
+    }
+    optionsButton.menu = UIMenu(children: [appearance, UIMenu(options: .displayInline, children: replayActions)])
+  }
+
+  private func returnToLiveAction() -> UIAction {
+    UIAction(title: "Zurück zu Live", image: UIImage(systemName: "dot.radiowaves.left.and.right")) { [weak self] _ in
+      self?.tabs?.setReplayDate(nil)
+    }
+  }
+
+  private func openReplay() {
+    // An active search controller owns presentation until it has dismissed its keyboard and results overlay.
+    if search.isActive {
+      search.dismiss(animated: true) { [weak self] in
+        self?.tabs?.showReplay()
+      }
+    } else {
+      tabs?.showReplay()
+    }
+  }
+
+  private func updateReplayPill() {
+    guard let optionsButton else { return }
+    guard let tabs, tabs.replayDate != nil else {
+      navigationItem.rightBarButtonItems = [optionsButton]
       return
     }
-    clockPicker.setDate(date, animated: false)
-    if replayControls == nil {
-      clockPicker.datePickerMode = .dateAndTime
-      clockPicker.preferredDatePickerStyle = .compact
-      clockPicker.addAction(UIAction { [weak self] _ in
-        guard let self else { return }
-        tabs?.setReplayDate(clockPicker.date)
-      }, for: .valueChanged)
-      let steps = UIStackView(arrangedSubviews: [-15, 15, 60].map { minutes in
-        let button = UIButton(type: .system, primaryAction: UIAction(
-          title: "\(minutes > 0 ? "+" : "")\(minutes) min"
-        ) { [weak self] _ in
-          guard let tabs = self?.tabs, let date = tabs.replayDate else { return }
-          tabs.setReplayDate(date.addingTimeInterval(Double(minutes) * 60))
-        })
-        return button
-      })
-      steps.spacing = 12
-      let controls = UIStackView(arrangedSubviews: [clockPicker, steps])
-      controls.axis = .vertical
-      controls.alignment = .center
-      controls.spacing = 4
-      controls.isLayoutMarginsRelativeArrangement = true
-      controls.directionalLayoutMargins = NSDirectionalEdgeInsets(
-        top: 8, leading: 16, bottom: 8, trailing: 16)
-      replayControls = controls
-      headerStack.insertArrangedSubview(controls, at: 0)
+    let time = String(tabs.clock.suffix(5))
+    var config = UIButton.Configuration.plain()
+    config.cornerStyle = .capsule
+    config.background.backgroundColor = DS.Color.accent.softFill
+    config.baseForegroundColor = DS.Color.accent.ink
+    config.image = UIImage(systemName: "clock", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12))
+    config.imageColorTransformer = UIConfigurationColorTransformer { _ in DS.Color.accent.ink }
+    config.imagePadding = 4
+    config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+    config.attributedTitle = AttributedString(time, attributes: AttributeContainer([
+      .font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+    ]))
+    replayPill.configuration = config
+    replayPill.accessibilityValue = time
+    if navigationItem.rightBarButtonItems?.count != 2 {
+      let pill = UIBarButtonItem(customView: replayPill)
+      if #available(iOS 26.0, *) { pill.hidesSharedBackground = true }
+      navigationItem.rightBarButtonItems = [optionsButton, pill]
     }
-    replayControls?.isHidden = false
-    if tableView.tableHeaderView !== headerStack { tableView.tableHeaderView = headerStack }
   }
   func updateSearchResults(for searchController: UISearchController) { reloadRows() }
   private func reloadRows() {
@@ -691,5 +843,119 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   private func isFollowing(_ swimmer: Fields) -> Bool {
     guard let key = engine.query("swimmerKey", [swimmer]) as? String else { return false }
     return follows("swimmers").contains(key)
+  }
+}
+
+private final class ReplaySheetController: UIViewController {
+  private var date: Date
+  private let onDateChange: (Date?) -> Void
+  private let clock = UILabel()
+  private let picker = UIDatePicker()
+  private let timeFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    return formatter
+  }()
+
+  init(date: Date, onDateChange: @escaping (Date?) -> Void) {
+    self.date = date
+    self.onDateChange = onDateChange
+    super.init(nibName: nil, bundle: nil)
+    modalPresentationStyle = .pageSheet
+    if let sheet = sheetPresentationController {
+      sheet.detents = [.medium(), .large()]
+      sheet.prefersGrabberVisible = true
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    let heading = UILabel()
+    heading.text = "Zeitsteuerung"
+    heading.font = .preferredFont(forTextStyle: .headline)
+    heading.adjustsFontForContentSizeCategory = true
+    heading.numberOfLines = 0
+    heading.accessibilityTraits.insert(.header)
+    var doneConfig = UIButton.Configuration.plain()
+    doneConfig.title = "Fertig"
+    let done = UIButton(configuration: doneConfig, primaryAction: UIAction { [weak self] _ in
+      self?.dismiss(animated: true)
+    })
+    done.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let header = UIStackView(arrangedSubviews: [heading, done])
+    header.alignment = .center
+    header.distribution = .equalSpacing
+    header.spacing = 8
+
+    clock.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(
+      for: .monospacedDigitSystemFont(ofSize: 40, weight: .semibold))
+    clock.adjustsFontForContentSizeCategory = true
+    clock.accessibilityIdentifier = "replay-sheet-time"
+    clock.textAlignment = .center
+    clock.text = timeFormatter.string(from: date)
+    picker.datePickerMode = .dateAndTime
+    picker.preferredDatePickerStyle = .compact
+    picker.date = date
+    picker.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      updateDate(picker.date)
+    }, for: .valueChanged)
+    let pickerRow = UIStackView(arrangedSubviews: [picker])
+    pickerRow.axis = .vertical
+    pickerRow.alignment = .center
+
+    let steps = UIStackView(arrangedSubviews: [-15, 15, 60].map { minutes in
+      var config = UIButton.Configuration.tinted()
+      config.title = "\(minutes > 0 ? "+" : "−")\(abs(minutes)) min"
+      return UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        updateDate(date.addingTimeInterval(Double(minutes) * 60))
+      })
+    })
+    steps.distribution = .fillEqually
+    steps.spacing = 8
+
+    var liveConfig = UIButton.Configuration.filled()
+    liveConfig.title = "Zurück zu Live"
+    liveConfig.image = UIImage(systemName: "dot.radiowaves.left.and.right")
+    liveConfig.imagePadding = 8
+    let live = UIButton(configuration: liveConfig, primaryAction: UIAction { [weak self] _ in
+      self?.onDateChange(nil)
+    })
+    let content = UIStackView(arrangedSubviews: [header, clock, pickerRow, steps, live])
+    content.axis = .vertical
+    content.spacing = 12
+    let scroll = UIScrollView()
+    view.addSubview(scroll)
+    scroll.addSubview(content)
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    content.translatesAutoresizingMaskIntoConstraints = false
+    let preferredWidth = content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
+    preferredWidth.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      preferredWidth,
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+      content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 18),
+      content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
+      scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+      content.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
+      content.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+      live.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
+  }
+
+  private func updateDate(_ date: Date) {
+    self.date = date
+    clock.text = timeFormatter.string(from: date)
+    picker.setDate(date, animated: false)
+    onDateChange(date)
   }
 }

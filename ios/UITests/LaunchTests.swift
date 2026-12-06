@@ -350,6 +350,106 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse(setup.exists)
     }
 
+    func testMeetOptionsAndReplaySheet() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let options = app.navigationBars.buttons["Optionen"]
+        guard options.waitForExistence(timeout: 8) else { throw XCTSkip("Import a sample meet first.") }
+        XCTAssertTrue(app.navigationBars.buttons["Mediathek"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Suche"].exists)
+        let pill = app.navigationBars.buttons["meet-replay-pill"]
+        XCTAssertFalse(pill.exists)
+        attachScreenshot("42-01-meet-header")
+
+        let simulate = app.buttons["Uhrzeit simulieren…"]
+        options.tap()
+        XCTAssertTrue(simulate.waitForExistence(timeout: 5))
+        for mode in ["System", "Hell", "Dunkel"] { XCTAssertTrue(app.buttons[mode].exists) }
+        attachScreenshot("42-02-meet-options")
+        simulate.tap()
+
+        let time = app.staticTexts["replay-sheet-time"]
+        XCTAssertTrue(time.waitForExistence(timeout: 5))
+        let initialTime = time.label
+        XCTAssertTrue(app.datePickers.firstMatch.exists)
+        attachScreenshot("42-03-replay-sheet")
+        app.buttons["+15 min"].tap()
+        XCTAssertNotEqual(time.label, initialTime)
+        let adjustedTime = time.label
+        app.buttons["Fertig"].tap()
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        XCTAssertEqual(pill.value as? String, adjustedTime)
+        attachScreenshot("42-04-replay-pill")
+
+        app.tabBars.buttons["Zeitplan"].tap()
+        XCTAssertEqual(pill.value as? String, adjustedTime)
+        pill.tap()
+        XCTAssertTrue(time.waitForExistence(timeout: 5))
+        XCTAssertEqual(time.label, adjustedTime)
+        app.buttons["Fertig"].tap()
+        options.tap()
+        XCTAssertTrue(app.buttons["Replay anpassen…"].exists)
+        app.buttons["Zurück zu Live"].tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
+        options.tap()
+        simulate.tap()
+        XCTAssertTrue(time.waitForExistence(timeout: 5))
+        app.buttons["Zurück zu Live"].tap()
+        XCTAssertTrue(time.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(pill.exists)
+        options.tap()
+        simulate.tap()
+        app.buttons["Fertig"].tap()
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        pill.press(forDuration: 0.8)
+        app.buttons["Zurück zu Live"].tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
+    }
+
+    func testMeetTabSwipeLeavesFilterRailsAndPushedNavigationAlone() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.tabBars.firstMatch
+        let myStarts = tabs.buttons["Meine Starts"]
+        let following = tabs.buttons["Gefolgt"]
+        let schedule = tabs.buttons["Zeitplan"]
+        guard myStarts.waitForExistence(timeout: 8) else { throw XCTSkip("Import a sample meet first.") }
+        XCTAssertTrue(myStarts.isSelected)
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.62))
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.62))
+        right.press(forDuration: 0.05, thenDragTo: left)
+        XCTAssertTrue(following.isSelected)
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.62))
+        edge.press(forDuration: 0.05, thenDragTo: right)
+        XCTAssertTrue(following.isSelected, "The left edge should not switch tabs")
+        left.press(forDuration: 0.05, thenDragTo: right)
+        XCTAssertTrue(myStarts.isSelected)
+
+        schedule.tap()
+        let rail = app.scrollViews["Status, Runde, Personen und Geschlecht"]
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+        rail.swipeLeft()
+        rail.swipeRight()
+        XCTAssertTrue(schedule.isSelected)
+        let first = app.tables.cells.firstMatch
+        first.tap()
+        scheduleHeatAction(app).tap()
+        let library = app.navigationBars.buttons["Mediathek"]
+        XCTAssertTrue(library.waitForNonExistence(timeout: 5))
+        left.press(forDuration: 0.05, thenDragTo: right)
+        XCTAssertTrue(schedule.isSelected, "A swipe on a pushed screen must not switch tabs")
+        // Liquid Glass can pop from content; older navigation bars require an edge swipe.
+        if !library.exists { edge.press(forDuration: 0.05, thenDragTo: right) }
+        XCTAssertTrue(library.waitForExistence(timeout: 5), "Native back navigation should still work")
+    }
+
+    private func attachScreenshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testMeetTabsKeepTheirNavigation() throws {
         let app = XCUIApplication()
         app.launch()
