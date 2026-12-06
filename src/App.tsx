@@ -122,9 +122,11 @@ export function App() {
   return (
     <FollowsProvider store={followsStore}>
       <main className="page">
-        <div className="page__toolbar">
-          <ThemeToggle />
-        </div>
+        {(!meet || meet === "restoring" || isDevComponents) && (
+          <div className="page__toolbar">
+            <ThemeToggle />
+          </div>
+        )}
         {isDevComponents && DevComponents ? (
           <Suspense fallback={null}>
             <DevComponents />

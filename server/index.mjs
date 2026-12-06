@@ -12,6 +12,7 @@ import http from "node:http";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  getUpstreamStats,
   getWorldAquaticsSnapshot,
   listWorldAquaticsCompetitions,
   subscribeCompetition,
@@ -69,7 +70,7 @@ export async function handleApiRequest(req, res) {
   }
 
   if (path === "/api/health") {
-    sendJson(res, 200, { ok: true, time: new Date().toISOString() });
+    sendJson(res, 200, { ok: true, time: new Date().toISOString(), ...getUpstreamStats() });
     return true;
   }
 
@@ -130,7 +131,7 @@ export async function handleApiRequest(req, res) {
     }
     try {
       const force = url.searchParams.get("refresh") === "1";
-      const entry = await getWorldAquaticsSnapshot(id, { forceRefresh: force });
+      const entry = await getWorldAquaticsSnapshot(id, { viewerRefresh: force });
       if (req.headers["if-none-match"] === entry.etag && !force) {
         res.writeHead(304, {
           ETag: entry.etag,

@@ -9,10 +9,11 @@ interface Props {
   onOpenSwimmer: (swimmerId: string) => void;
   onOpenClub: (clubName: string) => void;
   onOpenEvent: (eventId: string) => void;
+  autoFocus?: boolean;
 }
 
 /** Universal search over events (WKs), swimmers, and clubs. */
-export function MeetSearch({ meet, onOpenSwimmer, onOpenClub, onOpenEvent }: Props) {
+export function MeetSearch({ meet, onOpenSwimmer, onOpenClub, onOpenEvent, autoFocus = false }: Props) {
   const [query, setQuery] = useState("");
   const events = searchEvents(meet, query);
   const swimmers = searchSwimmers(meet, query);
@@ -26,6 +27,7 @@ export function MeetSearch({ meet, onOpenSwimmer, onOpenClub, onOpenEvent }: Pro
           type="search"
           placeholder="Schwimmer, Verein oder WK suchen …"
           autoComplete="off"
+          autoFocus={autoFocus}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

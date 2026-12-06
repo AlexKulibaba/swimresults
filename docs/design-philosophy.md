@@ -39,6 +39,12 @@ Swimresults is a **precision tool** for following a swim meet on deck, in the st
 
 ---
 
+### Native iOS color roles
+
+`ios/Features/DesignSystem/ColorSystem.swift` defines the UIKit palette (`DS.Color`). Use `canvas`, `surface`, and `surfaceSubtle` for structure; choose ink by text hierarchy. For state, use a signal’s `ink`, `softFill`, and `border` rather than choosing a hue or alpha in a screen. Blue marks interactions and following, amber marks live/finals, green marks positive outcomes, and red marks slower swims or non-finish status. Keep the text, symbol, or status code: color is a secondary cue.
+
+The palette adapts to Light, Dark, and Increase Contrast. Custom `CALayer` borders use `DS.applyBorder` or the shared card so resolved colors refresh when traits change. Native control chrome and medal materials remain separate; this palette does not change placement eligibility or layout.
+
 ## 3. Information Architecture & Core Views
 
 URL-backed browser history routing (`/`, `/events`, `/events/:eventId`, `/events/:eventId/heats/:heatId`, `/swimmers/:id`, `/clubs/:name`, `/swims/:swimmerId/:eventId`, `/compare`) with scroll position preserved in `#y=<px>` across Back/Forward and reloads.

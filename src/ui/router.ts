@@ -3,7 +3,9 @@ import type { SwimRef } from "../meet";
 
 export type Route =
   | { kind: "home" }
+  | { kind: "following" }
   | { kind: "events" }
+  | { kind: "search" }
   | { kind: "heats"; eventId: string }
   | { kind: "heat"; eventId: string; heatId: string }
   | { kind: "swimmer"; swimmerId: string }
@@ -16,8 +18,12 @@ export function routeToUrl(route: Route): string {
   switch (route.kind) {
     case "home":
       return "/";
+    case "following":
+      return "/following";
     case "events":
       return "/events";
+    case "search":
+      return "/search";
     case "heats":
       return `/events/${encodeURIComponent(route.eventId)}`;
     case "heat":
@@ -63,6 +69,8 @@ export function parseRoute(pathname: string, search = ""): Route {
   const [first, second, third, fourth] = segments;
 
   if (!first) return { kind: "home" };
+  if (first === "following" && !second) return { kind: "following" };
+  if (first === "search") return { kind: "search" };
   if (first === "events") {
     if (!second) return { kind: "events" };
     if (third === "heats" && fourth) return { kind: "heat", eventId: second, heatId: fourth };

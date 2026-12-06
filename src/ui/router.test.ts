@@ -4,7 +4,9 @@ import { parseRoute, parseScrollY, routeToUrl, withScrollHash, type Route } from
 describe("router", () => {
   const cases: Route[] = [
     { kind: "home" },
+    { kind: "following" },
     { kind: "events" },
+    { kind: "search" },
     { kind: "heats", eventId: "12" },
     { kind: "heat", eventId: "12", heatId: "10001" },
     { kind: "swimmer", swimmerId: "42" },

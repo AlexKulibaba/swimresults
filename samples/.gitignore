@@ -1,5 +1,6 @@
-# Ignore raw LENEX sample archives to prevent accidental publishing/redistribution
+# Keep raw meet fixtures local to prevent accidental publishing or redistribution
 *.lxf
 *.lef
 *.xml
 *.zip
+*.wa.json

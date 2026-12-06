@@ -1,4 +1,4 @@
-import type { Heat, Meet, MeetEvent, Place, Round, Session, Split, Swimmer, SwimRecord } from "./model";
+import type { Heat, HeatResultStatus, Meet, MeetEvent, Place, Round, Session, Split, Swimmer, SwimRecord } from "./model";
 
 export interface WorldAquaticsCompetitionPayload {
   Id?: string;
@@ -228,6 +228,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
       const num = Number(h.UnitCode) || hIdx + 1;
       const heatId = `${eventId}-h${num}`;
       const daytime = normalizeClockTime(h.Time);
+      let published = false;
 
       for (const row of h.Results ?? []) {
         const swimmer = upsertSwimmer(swimmersById, clubNames, row, meetYear);
@@ -242,6 +243,8 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
           })
           .filter((sp): sp is Split => sp !== null)
           .sort((a, b) => a.distance - b.distance);
+
+        if (swimTime !== null || (status !== null && status !== "WDR")) published = true;
 
         const places: Place[] = [];
         if (typeof row.Rank === "number" && row.Rank > 0) {
@@ -263,7 +266,10 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
         });
       }
 
-      return { id: heatId, number: num, daytime };
+      // Official once World Aquatics marks it so; provisional while published results await that.
+      const resultStatus: HeatResultStatus | null =
+        h.ResultStatus === "OFFICIAL" ? "official" : published ? "provisional" : null;
+      return resultStatus ? { id: heatId, number: num, daytime, resultStatus } : { id: heatId, number: num, daytime };
     });
 
     events.push({

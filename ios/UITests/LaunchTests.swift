@@ -1,0 +1,153 @@
+import XCTest
+
+final class LaunchTests: XCTestCase {
+    func testLibraryIsVisibleOnLaunch() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Import a meet file"].waitForExistence(timeout: 8), "The meet library launch screen should offer file import")
+        XCTAssertTrue(app.staticTexts["Live competitions"].exists)
+    }
+
+    func testMyStartsExpandsAndOpensProfile() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let share = app.buttons["Starts teilen"]
+        guard share.waitForExistence(timeout: 8) else {
+            throw XCTSkip("Import a sample meet and mark a swimmer with starts as your own first.")
+        }
+        let start = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "my-start-")).firstMatch
+        XCTAssertTrue(start.exists)
+        XCTAssertTrue(start.isHittable)
+        if start.value as? String == "Ausgeklappt" { start.tap() }
+        XCTAssertEqual(start.value as? String, "Eingeklappt")
+        start.tap()
+        XCTAssertEqual(start.value as? String, "Ausgeklappt")
+        XCTAssertTrue(app.staticTexts["ABSCHNITT"].firstMatch.exists)
+        start.tap()
+        XCTAssertFalse(app.staticTexts["ABSCHNITT"].firstMatch.exists)
+
+        let avatar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Profil:")).firstMatch
+        avatar.tap()
+        XCTAssertTrue(app.staticTexts["Eigenes Profil entfernen"].waitForExistence(timeout: 5))
+    }
+
+    func testFollowedResultsCanBeFilteredAndExpanded() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tab = app.tabBars.buttons["Gefolgt"]
+        guard tab.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet with results first.") }
+        tab.tap()
+        let all = app.buttons["followed-filter-all"].firstMatch
+        guard all.waitForExistence(timeout: 5) else {
+            throw XCTSkip("Follow at least two swimmers with results in the imported meet.")
+        }
+        let results = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "followed-recent-"))
+        let first = results.firstMatch
+        XCTAssertTrue(first.exists)
+        first.tap()
+        XCTAssertEqual(first.value as? String, "Ausgeklappt")
+        XCTAssertTrue(app.buttons["Startdetails →"].firstMatch.exists)
+        first.tap()
+        XCTAssertEqual(first.value as? String, "Eingeklappt")
+
+        let filters = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@",
+                                                        "followed-filter-", "followed-filter-all"))
+        let swimmer = filters.firstMatch
+        swimmer.tap()
+        XCTAssertTrue(swimmer.isSelected)
+        XCTAssertFalse(all.isSelected)
+        XCTAssertTrue(results.firstMatch.exists)
+        all.tap()
+        XCTAssertTrue(all.isSelected)
+    }
+
+    func testHeatNavigationAndLaneSorting() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let schedule = app.tabBars.buttons["Zeitplan"]
+        guard schedule.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet with heats first.") }
+        schedule.tap()
+        let event = app.tables.cells.firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        event.tap()
+        XCTAssertTrue(app.staticTexts["heats-title"].firstMatch.waitForExistence(timeout: 5))
+        let first = app.tables.cells["heat-overview-1"].firstMatch
+        guard first.waitForExistence(timeout: 5) else { throw XCTSkip("The first event must have heats.") }
+        XCTAssertTrue(first.label.contains("Lauf 1 /"))
+        XCTAssertTrue(first.label.contains("Bahn"))
+        first.tap()
+        let heading = app.staticTexts["heat-title"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertTrue(heading.label.contains("Lauf 1 /"))
+        XCTAssertFalse(app.buttons["heat-previous"].isEnabled)
+        let timeSort = app.buttons.matching(NSPredicate(format: "label IN %@", ["Ergebnis", "Meldezeit"])).firstMatch
+        XCTAssertTrue(timeSort.exists)
+        timeSort.tap()
+        XCTAssertTrue(timeSort.isSelected)
+        let next = app.buttons["heat-next"]
+        if next.isEnabled {
+            next.tap()
+            XCTAssertTrue(heading.label.contains("Lauf 2 /"))
+            app.buttons["heat-previous"].tap()
+            XCTAssertTrue(heading.label.contains("Lauf 1 /"))
+        }
+        app.buttons["Alle Läufe"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+    }
+
+    func testZeitplanSectionFilterCanBeReset() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let schedule = app.tabBars.buttons["Zeitplan"]
+        guard schedule.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet first.") }
+        schedule.tap()
+        let count = app.staticTexts["schedule-count"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        let total = count.label
+        let sessions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "schedule-session-"))
+        let first = sessions.firstMatch
+        guard first.exists else { throw XCTSkip("Import a meet with multiple sections.") }
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(count.label.hasSuffix(" / \(total)"))
+        let reset = app.buttons["schedule-reset"].firstMatch
+        reset.tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(count.label, total)
+        XCTAssertFalse(first.isSelected)
+    }
+
+    func testMeetTabsKeepTheirNavigation() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.tabBars.firstMatch
+        let myStarts = tabs.buttons["Meine Starts"]
+        guard myStarts.waitForExistence(timeout: 8) else {
+            throw XCTSkip("Import a sample meet with events before running this smoke test.")
+        }
+        XCTAssertTrue(myStarts.isSelected)
+        let following = tabs.buttons["Gefolgt"]
+        let schedule = tabs.buttons["Zeitplan"]
+        let search = tabs.buttons["Suche"]
+        XCTAssertTrue(following.exists)
+        XCTAssertTrue(schedule.exists)
+        XCTAssertTrue(search.exists)
+
+        schedule.tap()
+        XCTAssertTrue(schedule.isSelected)
+        let firstEvent = app.tables.cells.firstMatch
+        XCTAssertTrue(firstEvent.waitForExistence(timeout: 5))
+        firstEvent.tap()
+        let library = app.navigationBars.buttons["Mediathek"]
+        XCTAssertTrue(library.waitForNonExistence(timeout: 5), "Opening an event should push a detail in the schedule tab")
+        following.tap()
+        XCTAssertTrue(library.waitForExistence(timeout: 5))
+        schedule.tap()
+        XCTAssertTrue(library.waitForNonExistence(timeout: 5), "Returning to the schedule tab should preserve its detail")
+
+        search.tap()
+        XCTAssertTrue(app.searchFields.firstMatch.exists)
+        library.tap()
+        XCTAssertTrue(app.staticTexts["Import a meet file"].waitForExistence(timeout: 5))
+    }
+}

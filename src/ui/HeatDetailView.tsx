@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { heatDetail, type HeatLane, type Meet, type MeetClock } from "../meet";
 import { EntryRankDisplay } from "./EntryRankDisplay";
+import { FollowedSwimmerMark, useIsFollowingSwimmer } from "./follows";
 import {
   EMPTY_TIME,
   formatDay,
@@ -197,6 +198,8 @@ function LaneRow({
   awardsMedals: boolean;
   onOpenSwim?: () => void;
 }) {
+  const isFollowing = useIsFollowingSwimmer();
+  const followed = lane.status !== "WDR" && isFollowing(lane.swimmer);
   const entry = lane.entryTime !== null ? formatSwimTime(lane.entryTime) : EMPTY_TIME;
   const result = lane.status
     ? statusCode(lane.status)
@@ -212,6 +215,7 @@ function LaneRow({
         <div className="lane-row__swimmer">
           <span className="lane-row__name">
             {lane.swimmer.lastName}, {lane.swimmer.firstName}
+            {followed && <FollowedSwimmerMark />}
           </span>
           {lane.swimmer.jahrgang && <span className="lane-row__jg mono">{lane.swimmer.jahrgang}</span>}
         </div>
@@ -268,7 +272,7 @@ function LaneRow({
   );
 
   return (
-    <li className={`lane-row${onOpenSwim ? " lane-row--clickable" : ""}`}>
+    <li className={`lane-row${onOpenSwim ? " lane-row--clickable" : ""}${followed ? " lane-row--followed" : ""}`}>
       {onOpenSwim ? (
         <button type="button" className="lane-row__trigger" onClick={onOpenSwim}>
           {content}

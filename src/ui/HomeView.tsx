@@ -1,15 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   findSwimmer,
   homePage,
-  liveMeetSnapshot,
   swimmerKey,
   type Meet,
   type MeetClock,
   type SwimmerSwim,
 } from "../meet";
 import { useFollows } from "./follows";
-import { formatDay, formatEventName, roundLabel } from "./format";
+import { formatDay } from "./format";
 import { MyStartsCard } from "./MyStartsCard";
 import { groupSwimsByDay, ResultCardRow } from "./ResultCardRow";
 import { SwimAccordionRow } from "./SwimAccordionRow";
@@ -19,13 +18,12 @@ const initialFollowedCount = 5;
 interface Props {
   meet: Meet;
   clock: MeetClock;
+  tab: "my-swims" | "following";
   onOpenSwimmer: (swimmerId: string) => void;
   onOpenClub: (clubName: string) => void;
-  onOpenEvent: (eventId: string) => void;
-  onOpenEvents: () => void;
+  onOpenSearch: () => void;
   onOpenSwim: (swimmerId: string, eventId: string) => void;
   onOpenHeat: (eventId: string, heatId: string) => void;
-  search: ReactNode;
 }
 
 function rowKey(section: "me" | "recent" | "upcoming", swim: SwimmerSwim): string {
@@ -35,18 +33,16 @@ function rowKey(section: "me" | "recent" | "upcoming", swim: SwimmerSwim): strin
 export function HomeView({
   meet,
   clock,
+  tab,
   onOpenSwimmer,
   onOpenClub,
-  onOpenEvent,
-  onOpenEvents,
+  onOpenSearch,
   onOpenSwim,
   onOpenHeat,
-  search,
 }: Props) {
   const { follows } = useFollows();
   const home = homePage(meet, follows, clock);
-  const live = liveMeetSnapshot(meet, clock);
-  const followsNobody = follows.me === null && follows.swimmers.length === 0 && follows.clubs.length === 0;
+  const followsNobody = follows.swimmers.length === 0 && follows.clubs.length === 0;
 
   // Default to expanding my next upcoming swim if present.
   const defaultExpanded = home.me?.swims.find((swim) => swim.phase === "next");
@@ -90,49 +86,35 @@ export function HomeView({
   const followedClubs = follows.clubs.filter((clubName) => meet.clubs.some((c) => c.name === clubName));
   const hasFollowedChips = followedSwimmers.length > 0 || followedClubs.length > 0;
 
+  if (tab === "my-swims") {
+    const mine = home.me;
+    return mine ? (
+      <MyStartsCard
+        swimmer={mine.swimmer}
+        swims={mine.swims}
+        clock={clock}
+        expandedKey={expandedKey}
+        onToggle={toggle}
+        rowKeyFor={(swim) => `me:${mine.swimmer.id}:${swim.eventId}:${swim.ifQualified ? "q" : "e"}`}
+        onOpenSwimmer={onOpenSwimmer}
+        onOpenHeat={onOpenHeat}
+        onOpenSwim={onOpenSwim}
+      />
+    ) : (
+      <div className="stack">
+        <h2>Meine Starts</h2>
+        <SearchHint onOpenSearch={onOpenSearch}>
+          {follows.me
+            ? "Dein ausgewähltes Profil wurde bei diesem Wettkampf nicht gefunden."
+            : "Suche dein Schwimmerprofil und markiere es als dein eigenes, um deine Starts hier zu sehen."}
+        </SearchHint>
+      </div>
+    );
+  }
+
   return (
     <div className="stack">
-      {live.running ? (
-        <button
-          type="button"
-          className="live-strip live-strip--running"
-          onClick={() => onOpenHeat(live.running!.event.id, live.running!.heat.id)}
-        >
-          <span className="live-strip__badge">
-            <span className="live-strip__dot" aria-hidden="true" />
-            Jetzt
-          </span>
-          <span className="live-strip__main">
-            <span className="mono">WK {live.running.event.number}</span>
-            <span className="live-strip__event">{formatEventName(live.running.event.name)}</span>
-          </span>
-          <span className="live-strip__heat num">
-            Lauf {live.running.heat.number}/{live.running.event.heats.length} →
-          </span>
-        </button>
-      ) : live.next ? (
-        <button
-          type="button"
-          className="live-strip"
-          onClick={() =>
-            live.next!.heat
-              ? onOpenHeat(live.next!.event.id, live.next!.heat.id)
-              : onOpenEvent(live.next!.event.id)
-          }
-        >
-          <span className="live-strip__badge live-strip__badge--next">Als Nächstes</span>
-          <span className="live-strip__main">
-            <span className="mono">WK {live.next.event.number}</span>
-            <span className="live-strip__event">{formatEventName(live.next.event.name)}</span>
-          </span>
-          <span className="live-strip__heat num">
-            {live.next.event.daytime ? `${live.next.event.daytime} Uhr` : `Abschn. ${live.next.session.number}`} →
-          </span>
-        </button>
-      ) : null}
-
-      {search}
-
+      <h2>Gefolgt</h2>
       {hasFollowedChips && (
         <div className="follow-rail" aria-label="Gefolgte Vereine und Schwimmer">
           {followedClubs.map((clubName) => (
@@ -156,20 +138,6 @@ export function HomeView({
             </button>
           ))}
         </div>
-      )}
-
-      {home.me && (
-        <MyStartsCard
-          swimmer={home.me.swimmer}
-          swims={home.me.swims}
-          clock={clock}
-          expandedKey={expandedKey}
-          onToggle={toggle}
-          rowKeyFor={(swim) => `me:${home.me!.swimmer.id}:${swim.eventId}:${swim.ifQualified ? "q" : "e"}`}
-          onOpenSwimmer={onOpenSwimmer}
-          onOpenHeat={onOpenHeat}
-          onOpenSwim={onOpenSwim}
-        />
       )}
 
       {recentSwims.length > 0 && (
@@ -289,50 +257,24 @@ export function HomeView({
         </section>
       )}
 
-      {!home.me && !home.followed && (
-        <div className="stack">
-          <p className="hint">
-            {followsNobody
-              ? "Du folgst noch niemandem. Suche oben nach Schwimmern, Vereinen oder Wettkämpfen – deine Favoriten erscheinen dann hier."
-              : "Niemand, dem du folgst, startet bei diesem Wettkampf. Suche oben nach Schwimmern, Vereinen oder Wettkämpfen."}
-          </p>
-
-          {live.previewEvents.length > 0 && (
-            <section className="section">
-              <div className="section__head">
-                <h2>{live.running ? "Aktuell im Wettkampf" : "Kommende Wettkämpfe"}</h2>
-                <button type="button" className="btn-inline btn-inline--accent" onClick={onOpenEvents}>
-                  Alle {meet.events.length} WKs →
-                </button>
-              </div>
-              <div className="day-block">
-                <ol className="preview-events">
-                  {live.previewEvents.map(({ session, event }) => (
-                    <li key={event.id} className="preview-events__item">
-                      <button
-                        type="button"
-                        className="preview-events__btn"
-                        onClick={() => onOpenEvent(event.id)}
-                      >
-                        <span className="preview-events__wk mono">WK {event.number}</span>
-                        <span className="preview-events__info">
-                          <span className="preview-events__name">{formatEventName(event.name)}</span>
-                          <span className="preview-events__meta num">
-                            {formatDay(session.date)}
-                            {event.daytime ? ` · ${event.daytime}` : ""} · {roundLabel(event.round)} ·{" "}
-                            {event.heats.length} {event.heats.length === 1 ? "Lauf" : "Läufe"}
-                          </span>
-                        </span>
-                        {event.state === "running" && <span className="tag tag--live">Läuft</span>}
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            </section>
-          )}
-        </div>
+      {!home.followed && (
+        <SearchHint onOpenSearch={onOpenSearch}>
+          {followsNobody
+            ? "Folge Schwimmern oder Vereinen, um ihre Starts und Ergebnisse hier zu sehen."
+            : "Für die Schwimmer und Vereine, denen du folgst, gibt es hier keine Starts."}
+        </SearchHint>
       )}
+    </div>
+  );
+}
+
+function SearchHint({ children, onOpenSearch }: { children: string; onOpenSearch: () => void }) {
+  return (
+    <div className="hint hint--action">
+      <span>{children}</span>
+      <button type="button" className="btn-inline btn-inline--accent" onClick={onOpenSearch}>
+        Suchen →
+      </button>
     </div>
   );
 }

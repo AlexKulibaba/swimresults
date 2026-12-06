@@ -4,15 +4,30 @@
  * - In-flight request coalescing (N concurrent clients -> 1 upstream fetch)
  * - Smart incremental refresh (only re-fetches today's / unfinished disciplines during live meets)
  * - Content hashing for ETag / 304 Not Modified and SSE change detection
- * - Shared SSE fan-out broadcaster (single poller per live competition, auto-stops when 0 listeners)
+ * - Shared SSE fan-out broadcaster (single poller per watched competition, auto-stops when 0 listeners)
+ *
+ * Upstream sits behind a CDN that caches every response for 60s and sends no validators,
+ * so polling faster than the CDN cache buys nothing (see docs/adr/0003).
  */
 import { createHash } from "node:crypto";
 
-const WA_API_BASE = "https://api.worldaquatics.com/fina";
+const DEFAULT_WA_API_BASE = "https://api.worldaquatics.com/fina";
 const COMPETITIONS_TTL_MS = 15 * 60 * 1000;
 const LIVE_MEET_TTL_MS = 15 * 1000;
 const STATIC_MEET_TTL_MS = 60 * 60 * 1000;
-const SSE_POLL_INTERVAL_MS = 15 * 1000;
+const DEFAULT_POLL_INTERVAL_MS = 15 * 1000;
+const MEET_CACHE_LIMIT = 8;
+
+// Read at call time so tests and local replays can point at a fake upstream.
+const upstreamBase = () => process.env.WA_UPSTREAM_BASE ?? DEFAULT_WA_API_BASE;
+const pollIntervalMs = () => Number(process.env.WA_POLL_INTERVAL_MS) || DEFAULT_POLL_INTERVAL_MS;
+
+let upstreamRequests = 0;
+
+/** Upstream request count and active pollers, for /api/health and the fan-out tests. */
+export function getUpstreamStats() {
+  return { upstreamRequests, pollingCompetitions: [...sseRooms.keys()].filter((id) => sseRooms.get(id)?.timer) };
+}
 
 /** @type {{ data: unknown; fetchedAt: number } | null} */
 let competitionsCache = null;
@@ -41,12 +56,14 @@ const meetInFlight = new Map();
  * @typedef {{
  *   listeners: Set<(entry: MeetCacheEntry) => void>;
  *   timer: ReturnType<typeof setInterval> | null;
+ *   lastEtag: string | undefined;
  * }} SseRoom
  */
 /** @type {Map<number, SseRoom>} */
 const sseRooms = new Map();
 
 async function fetchJson(url) {
+  upstreamRequests += 1;
   const res = await fetch(url, {
     headers: { Accept: "application/json", "User-Agent": "Swimresults/1.0" },
   });
@@ -93,7 +110,7 @@ export async function listWorldAquaticsCompetitions() {
 
   competitionsInFlight = (async () => {
     const raw = await fetchJson(
-      `${WA_API_BASE}/competitions?pageSize=40&sort=dateFrom,desc&disciplines=SW&group=FINA`,
+      `${upstreamBase()}/competitions?pageSize=40&sort=dateFrom,desc&disciplines=SW&group=FINA`,
     );
     const items = Array.isArray(raw?.content) ? raw.content : Array.isArray(raw) ? raw : [];
     const now = Date.now();
@@ -138,11 +155,13 @@ export async function listWorldAquaticsCompetitions() {
 /**
  * Fetches (or incrementally refreshes) a World Aquatics competition snapshot.
  * Returns cached `MeetCacheEntry` with serialized JSON and ETag.
+ * `viewerRefresh` is a viewer asking for fresh data: it shortens the cache to the live TTL
+ * but never fetches upstream more often than that, however many viewers ask.
  */
-export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = false } = {}) {
+export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = false, viewerRefresh = false } = {}) {
   const existing = meetCache.get(competitionId);
   if (existing && !forceRefresh) {
-    const ttl = existing.isLive ? LIVE_MEET_TTL_MS : STATIC_MEET_TTL_MS;
+    const ttl = existing.isLive || viewerRefresh ? LIVE_MEET_TTL_MS : STATIC_MEET_TTL_MS;
     if (Date.now() - existing.fetchedAt < ttl) {
       return existing;
     }
@@ -155,7 +174,13 @@ export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = f
   meetInFlight.set(competitionId, task);
   try {
     const entry = await task;
+    // Map keeps insertion order: re-inserting marks the entry most recently used.
+    meetCache.delete(competitionId);
     meetCache.set(competitionId, entry);
+    if (meetCache.size > MEET_CACHE_LIMIT) {
+      const oldest = [...meetCache.keys()].find((id) => !sseRooms.has(id));
+      if (oldest !== undefined) meetCache.delete(oldest);
+    }
     return entry;
   } finally {
     meetInFlight.delete(competitionId);
@@ -163,7 +188,7 @@ export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = f
 }
 
 async function refreshCompetition(competitionId, previous) {
-  const competition = await fetchJson(`${WA_API_BASE}/competitions/${competitionId}/events`);
+  const competition = await fetchJson(`${upstreamBase()}/competitions/${competitionId}/events`);
   const swimming = (competition.Sports ?? []).find((s) => s.Code === "SW");
   const disciplines = (swimming?.DisciplineList ?? []).filter((d) => !isRelayDiscipline(d.DisciplineName));
   const disciplineOrder = disciplines.map((d) => d.Id);
@@ -193,7 +218,7 @@ async function refreshCompetition(competitionId, previous) {
   const batchSize = 8;
   for (let i = 0; i < toFetch.length; i += batchSize) {
     const batch = toFetch.slice(i, i + batchSize);
-    const loaded = await Promise.all(batch.map((d) => fetchJson(`${WA_API_BASE}/events/${d.Id}`)));
+    const loaded = await Promise.all(batch.map((d) => fetchJson(`${upstreamBase()}/events/${d.Id}`)));
     for (const ev of loaded) {
       if (ev?.Id) eventsById.set(ev.Id, ev);
     }
@@ -234,7 +259,7 @@ async function refreshCompetition(competitionId, previous) {
 export function subscribeCompetition(competitionId, listener) {
   let room = sseRooms.get(competitionId);
   if (!room) {
-    room = { listeners: new Set(), timer: null };
+    room = { listeners: new Set(), timer: null, lastEtag: meetCache.get(competitionId)?.etag };
     sseRooms.set(competitionId, room);
   }
   room.listeners.add(listener);
@@ -246,18 +271,18 @@ export function subscribeCompetition(competitionId, listener) {
         stopRoom(competitionId);
         return;
       }
-      const prevEtag = meetCache.get(competitionId)?.etag;
       try {
         const entry = await getWorldAquaticsSnapshot(competitionId, { forceRefresh: true });
-        if (entry.etag !== prevEtag) {
+        // Compare with what this room last broadcast, not the shared cache: a plain snapshot
+        // request may already have refreshed the cache, and viewers would miss the change.
+        if (entry.etag !== currentRoom.lastEtag) {
+          currentRoom.lastEtag = entry.etag;
           for (const cb of currentRoom.listeners) cb(entry);
         }
-        // If the competition is no longer live, no need to keep polling every 15s.
-        if (!entry.isLive) stopRoom(competitionId);
       } catch {
         // Keep room alive; next tick will retry.
       }
-    }, SSE_POLL_INTERVAL_MS);
+    }, pollIntervalMs());
   }
 
   return () => {

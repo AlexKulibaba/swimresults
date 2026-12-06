@@ -42,8 +42,7 @@ export function SwimAccordionRow({
 
   const hasResult = completed && swim.swimTime !== null;
   const hasStatus = swim.status !== null;
-  const hasBadges =
-    (swim.phase === "next" && !swimmer) || swim.ifQualified || (completed && swim.places.length > 0);
+  const hasBadges = swim.ifQualified || (completed && swim.places.length > 0);
 
   return (
     <li
@@ -78,7 +77,6 @@ export function SwimAccordionRow({
           </div>
           {hasBadges && (
             <div className="swim-row__badges">
-              {swim.phase === "next" && !swimmer && <span className="tag tag--accent">Nächster</span>}
               {swim.ifQualified && <span className="tag tag--muted">bei Quali</span>}
               {completed && swim.places.length > 0 && (
               <PlacementDisplay places={swim.places} compact medals={swim.awardsMedals} />

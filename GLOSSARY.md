@@ -72,8 +72,12 @@ Why a swim has no valid time: did not start _(nicht angetreten)_, disqualified _
 _Avoid_: Error, invalid
 
 **Official**:
-A time taken from a published meet file. Opposed to provisional, which only live timing produces.
+A result the organizing body has confirmed: a time from a published meet file, or a heat the federation has marked official.
 _Avoid_: Final (clashes with the round), confirmed
+
+**Provisional** _(vorläufig)_:
+A live result the organizing body has published but not yet confirmed; it may still be corrected.
+_Avoid_: Unofficial, preliminary (clashes with the round)
 
 ## Time
 

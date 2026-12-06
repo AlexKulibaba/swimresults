@@ -1,4 +1,5 @@
 import { eventHeats, type EventHeat, type Meet, type MeetClock } from "../meet";
+import { FollowedSwimmerMark, useIsFollowingSwimmer } from "./follows";
 import { EMPTY_TIME, formatDay, formatEventName, formatSwimTime, roundLabel, statusCode, statusLabel } from "./format";
 
 interface Props {
@@ -51,6 +52,7 @@ export function HeatsView({ meet, eventId, clock, onOpenHeat }: Props) {
 }
 
 function HeatSheetBlock({ heat, onOpen }: { heat: EventHeat; onOpen: () => void }) {
+  const isFollowing = useIsFollowingSwimmer();
   const showResults = heat.state === "finished";
 
   return (
@@ -94,6 +96,7 @@ function HeatSheetBlock({ heat, onOpen }: { heat: EventHeat; onOpen: () => void 
           </thead>
           <tbody>
             {heat.lanes.map((lane) => {
+              const followed = lane.status !== "WDR" && isFollowing(lane.swimmer);
               const entry = lane.entryTime !== null ? formatSwimTime(lane.entryTime) : EMPTY_TIME;
               const result = lane.status
                 ? statusCode(lane.status)
@@ -102,10 +105,11 @@ function HeatSheetBlock({ heat, onOpen }: { heat: EventHeat; onOpen: () => void 
                   : EMPTY_TIME;
 
               return (
-                <tr key={`${lane.lane ?? "x"}-${lane.swimmer.id}`}>
+                <tr className={followed ? "pdf-table__row--followed" : undefined} key={`${lane.lane ?? "x"}-${lane.swimmer.id}`}>
                   <td className="pdf-table__lane mono">{lane.lane ?? "–"}</td>
                   <td className="pdf-table__swimmer">
                     {lane.swimmer.lastName}, {lane.swimmer.firstName}
+                    {followed && <FollowedSwimmerMark />}
                   </td>
                   <td className="pdf-table__jg mono">{lane.swimmer.jahrgang ?? "–"}</td>
                   <td className="pdf-table__club">{lane.club}</td>
