@@ -18,20 +18,20 @@ final class MeetStartsView: UIStackView {
   var onFilterChange: (() -> Void)?
 
   private enum FollowScope: Hashable {
-    case all
     case club(String)
     case swimmer(String)
   }
 
   private enum FeedPhase: String, Hashable {
-    case all, upcoming, recent
+    case upcoming, recent
   }
 
   private var lastRender: NSDictionary?
-  private var followScope: FollowScope = .all
-  private var clubSwimmerFilter: String?
-  private var feedPhase: FeedPhase = .all
-  private var dayFilter: String?
+  private var followedSelection: Set<FollowScope> = []
+  private var clubSwimmerIDs: Set<String> = []
+  private var feedPhases: Set<FeedPhase> = []
+  private var selectedDays: Set<String> = []
+  private var railOffsets: [String: CGPoint] = [:]
   private var finalsOnly = false
   private var swimmerID: String?
   private var expanded: String?
@@ -74,7 +74,7 @@ final class MeetStartsView: UIStackView {
       expanded = ordered.first { $0["phase"] as? String == "next" }.map(key)
     }
     if let expanded, !ordered.contains(where: { key($0) == expanded }) { self.expanded = nil }
-    arrangedSubviews.forEach { $0.removeFromSuperview() }
+    clearArrangedSubviews()
     rows.removeAll()
 
     let heading = text("Meine Starts", size: 28, weight: .heavy, style: .title1)
@@ -120,7 +120,10 @@ final class MeetStartsView: UIStackView {
     }
   }
 
-  func focusFollowedSwimmer(id: String) { followScope = .swimmer(id) }
+  func focusFollowedSwimmer(id: String) {
+    followedSelection = [.swimmer(id)]
+    clubSwimmerIDs.removeAll()
+  }
 
   func renderFollowing(clubs: [String], swimmers: [Projection], hasFollows: Bool,
                        recent: [Projection], upcoming: [Projection], clock: String) {
@@ -130,18 +133,11 @@ final class MeetStartsView: UIStackView {
       guard let id = person["id"] as? String else { return nil }
       return (id, person)
     })
-    // Validate current scope against still-followed clubs/swimmers.
-    switch followScope {
-    case .all: break
-    case .club(let name):
-      if !clubs.contains(name) { followScope = .all }
-    case .swimmer(let id):
-      if swimmerByID[id] == nil { followScope = .all }
-    }
+    followedSelection.formIntersection(clubs.map(FollowScope.club) + swimmerByID.keys.map(FollowScope.swimmer))
 
-    // Swimmers belonging to the currently selected club (if any).
+    // Keep the roster subfilter when just one club is selected.
     var clubMembers: [(id: String, person: Projection, count: Int)] = []
-    if case .club(let club) = followScope {
+    if followedSelection.count == 1, case .club(let club)? = followedSelection.first {
       var people: [String: Projection] = [:]
       var counts: [String: Int] = [:]
       for swim in upcoming + recent where swim["club"] as? String == club {
@@ -151,77 +147,42 @@ final class MeetStartsView: UIStackView {
       }
       clubMembers = people.map { (id: $0.key, person: $0.value, count: counts[$0.key] ?? 0) }
         .sorted { nameOf($0.person).localizedCaseInsensitiveCompare(nameOf($1.person)) == .orderedAscending }
-      if let selectedID = clubSwimmerFilter, people[selectedID] == nil {
-        clubSwimmerFilter = nil
-      }
+      clubSwimmerIDs.formIntersection(people.keys)
     } else {
-      clubSwimmerFilter = nil
+      clubSwimmerIDs.removeAll()
     }
 
     func matchesScope(_ swim: Projection) -> Bool {
-      switch followScope {
-      case .all: return true
-      case .club(let name):
-        guard swim["club"] as? String == name else { return false }
-        if let clubSwimmerFilter {
-          return (swim["swimmer"] as? Projection)?["id"] as? String == clubSwimmerFilter
-        }
-        return true
-      case .swimmer(let id):
-        return (swim["swimmer"] as? Projection)?["id"] as? String == id
-      }
+      if followedSelection.isEmpty { return true }
+      let id = (swim["swimmer"] as? Projection)?["id"] as? String ?? ""
+      if followedSelection.contains(.swimmer(id)) { return true }
+      let club = swim["club"] as? String ?? ""
+      return followedSelection.contains(.club(club)) && (clubSwimmerIDs.isEmpty || clubSwimmerIDs.contains(id))
     }
 
     let scopedUpcoming = upcoming.filter(matchesScope)
     let scopedRecent = recent.filter(matchesScope)
     let scopedAll = scopedUpcoming + scopedRecent
 
-    // Reset phase / finals filters if the selected bucket is now empty.
-    if feedPhase == .upcoming && scopedUpcoming.isEmpty { feedPhase = .all }
-    if feedPhase == .recent && scopedRecent.isEmpty { feedPhase = .all }
+    let availableDays = updateFeedFilters(scopedAll, upcoming: scopedUpcoming.count, recent: scopedRecent.count)
     let finalsCount = scopedAll.filter(isFinalRound).count
-    if finalsOnly && finalsCount == 0 { finalsOnly = false }
-
-    // Available meet days in chronological order for the current scope + phase + finals.
-    let phaseSwims: [Projection] = {
-      let base: [Projection]
-      switch feedPhase {
-      case .all: base = scopedAll
-      case .upcoming: base = scopedUpcoming
-      case .recent: base = scopedRecent
-      }
-      return finalsOnly ? base.filter(isFinalRound) : base
-    }()
-    let availableDays = Array(Set(phaseSwims.compactMap { $0["date"] as? String }.filter { !$0.isEmpty })).sorted()
-    if let dayFilter, !availableDays.contains(dayFilter) { self.dayFilter = nil }
-
-    let visibleUpcoming = scopedUpcoming.filter {
-      (!finalsOnly || isFinalRound($0)) && (dayFilter == nil || $0["date"] as? String == dayFilter)
-    }
-    let visibleRecent = scopedRecent.filter {
-      (!finalsOnly || isFinalRound($0)) && (dayFilter == nil || $0["date"] as? String == dayFilter)
-    }
+    let visibleUpcoming = scopedUpcoming.filter(matchesDayAndRound)
+    let visibleRecent = scopedRecent.filter(matchesDayAndRound)
     let upcomingBadges = visibleUpcoming.map { badge($0, now: now) }
 
-    let scopeKey: String = {
-      switch followScope {
-      case .all: return "all"
-      case .club(let name): return "club:\(name)"
-      case .swimmer(let id): return "swimmer:\(id)"
-      }
-    }()
     let state: NSDictionary = [
       "clubs": clubs, "swimmers": swimmers, "hasFollows": hasFollows,
-      "recent": recent, "upcoming": upcoming, "scope": scopeKey,
-      "clubSwimmer": clubSwimmerFilter as Any? ?? NSNull(),
-      "phase": feedPhase.rawValue, "day": dayFilter as Any? ?? NSNull(),
+      "recent": recent, "upcoming": upcoming, "selectedClubs": clubs.filter { followedSelection.contains(.club($0)) },
+      "selectedSwimmers": swimmerByID.keys.filter { followedSelection.contains(.swimmer($0)) }.sorted(),
+      "clubSwimmer": clubSwimmerIDs.sorted(),
+      "phase": feedPhases.map(\.rawValue).sorted(), "day": selectedDays.sorted(),
       "finalsOnly": finalsOnly, "today": today,
       "upcomingBadges": upcomingBadges.map { [$0.value, $0.unit] },
       "typeSize": traitCollection.preferredContentSizeCategory.rawValue,
     ]
     guard state != lastRender else { return }
     lastRender = state
-    arrangedSubviews.forEach { $0.removeFromSuperview() }
+    clearArrangedSubviews()
     rows.removeAll()
 
     // Header: "Gefolgt" + circular "+" button to follow more swimmers/clubs.
@@ -235,24 +196,16 @@ final class MeetStartsView: UIStackView {
     addArrangedSubview(header)
 
     // 1. Unified People & Clubs scope rail (tap = filter, long-press = preview + profile/unfollow).
-    let totalCount = upcoming.count + recent.count
     if !clubs.isEmpty || !swimmers.isEmpty {
       var scopeButtons: [UIButton] = []
-      let allButton = filterChip("Alle", count: totalCount, selected: followScope == .all) { [weak self] in
-        guard let self, followScope != .all else { return }
-        followScope = .all
-        clubSwimmerFilter = nil
-        onFilterChange?()
-      }
-      allButton.accessibilityIdentifier = "followed-filter-all"
-      scopeButtons.append(allButton)
+      if hasActiveFilters { scopeButtons.append(resetChip(identifier: "followed-reset")) }
 
       for club in clubs {
         let count = (upcoming + recent).filter { $0["club"] as? String == club }.count
-        let btn = filterChip(club, count: count, selected: followScope == .club(club), image: "person.3") { [weak self] in
+        let btn = filterChip(club, count: count, selected: followedSelection.contains(.club(club)), image: "person.3") { [weak self] in
           guard let self else { return }
-          followScope = followScope == .club(club) ? .all : .club(club)
-          clubSwimmerFilter = nil
+          Self.toggleFilter(.club(club), in: &followedSelection)
+          clubSwimmerIDs.removeAll()
           onFilterChange?()
         }
         btn.accessibilityIdentifier = "followed-filter-club-\(club)"
@@ -267,10 +220,10 @@ final class MeetStartsView: UIStackView {
       for person in swimmers {
         guard let id = person["id"] as? String else { continue }
         let count = (upcoming + recent).filter { ($0["swimmer"] as? Projection)?["id"] as? String == id }.count
-        let btn = filterChip(nameOf(person), count: count, selected: followScope == .swimmer(id)) { [weak self] in
+        let btn = filterChip(nameOf(person), count: count, selected: followedSelection.contains(.swimmer(id))) { [weak self] in
           guard let self else { return }
-          followScope = followScope == .swimmer(id) ? .all : .swimmer(id)
-          clubSwimmerFilter = nil
+          Self.toggleFilter(.swimmer(id), in: &followedSelection)
+          clubSwimmerIDs.removeAll()
           onFilterChange?()
         }
         btn.accessibilityIdentifier = "followed-filter-\(id)"
@@ -286,12 +239,12 @@ final class MeetStartsView: UIStackView {
     }
 
     // 1b. When a club is selected, show a row of its swimmers for quick sub-filtering.
-    if case .club = followScope, clubMembers.count > 1 {
+    if clubMembers.count > 1 {
       let memberButtons: [UIButton] = clubMembers.map { member in
-        let selected = clubSwimmerFilter == member.id
+        let selected = clubSwimmerIDs.contains(member.id)
         let btn = filterChip(nameOf(member.person), count: member.count, selected: selected, secondary: false) { [weak self] in
           guard let self else { return }
-          clubSwimmerFilter = clubSwimmerFilter == member.id ? nil : member.id
+          Self.toggleFilter(member.id, in: &clubSwimmerIDs)
           onFilterChange?()
         }
         btn.accessibilityIdentifier = "followed-club-swimmer-\(member.id)"
@@ -309,65 +262,15 @@ final class MeetStartsView: UIStackView {
       setCustomSpacing(8, after: membersRail)
     }
 
-    // 2. Time & round filters: Anstehend, Ergebnisse, Heute / weekdays, Finals.
-    let showPhaseChips = !scopedUpcoming.isEmpty && !scopedRecent.isEmpty
-    let showDayChips = availableDays.count > 1
-    let showFinalsChip = finalsCount > 0 && finalsCount < scopedAll.count
-    if showPhaseChips || showDayChips || showFinalsChip {
-      var filterButtons: [UIButton] = []
-      if showPhaseChips {
-        let upBtn = filterChip("Anstehend", count: scopedUpcoming.count, selected: feedPhase == .upcoming,
-                               secondary: true) { [weak self] in
-          guard let self else { return }
-          feedPhase = feedPhase == .upcoming ? .all : .upcoming
-          onFilterChange?()
-        }
-        upBtn.accessibilityIdentifier = "followed-phase-upcoming"
-        filterButtons.append(upBtn)
+    addFeedFilters(identifier: "followed", upcoming: scopedUpcoming.count, recent: scopedRecent.count,
+                   finals: finalsCount, days: availableDays, today: today)
 
-        let resBtn = filterChip("Ergebnisse", count: scopedRecent.count, selected: feedPhase == .recent,
-                                secondary: true) { [weak self] in
-          guard let self else { return }
-          feedPhase = feedPhase == .recent ? .all : .recent
-          onFilterChange?()
-        }
-        resBtn.accessibilityIdentifier = "followed-phase-recent"
-        filterButtons.append(resBtn)
-      }
-      if showDayChips {
-        for day in availableDays {
-          let label: String
-          if day == today {
-            label = "Heute"
-          } else {
-            label = Self.dateFormat.date(from: day).map { Self.weekdayFormat.string(from: $0).capitalized } ?? day
-          }
-          let btn = filterChip(label, count: nil, selected: dayFilter == day, secondary: true) { [weak self] in
-            guard let self else { return }
-            dayFilter = dayFilter == day ? nil : day
-            onFilterChange?()
-          }
-          btn.accessibilityIdentifier = "followed-day-\(day)"
-          filterButtons.append(btn)
-        }
-      }
-      if showFinalsChip {
-        let finalsBtn = filterChip("Finals", count: finalsCount, selected: finalsOnly, secondary: true) { [weak self] in
-          guard let self else { return }
-          finalsOnly.toggle()
-          onFilterChange?()
-        }
-        finalsBtn.accessibilityIdentifier = "followed-finals"
-        filterButtons.append(finalsBtn)
-      }
-      addRail(filterButtons, identifier: "followed-view-filters", height: 28)
-    }
-
-    let showNames: Bool = {
-      if case .swimmer = followScope { return false }
-      if clubSwimmerFilter != nil { return false }
-      return true
+    let singleExplicitSwimmer: Bool = {
+      if followedSelection.count == 1, case .swimmer = followedSelection.first! { return true }
+      if clubSwimmerIDs.count == 1 && !followedSelection.contains(where: { if case .swimmer = $0 { return true }; return false }) { return true }
+      return false
     }()
+    let showNames = !singleExplicitSwimmer
 
     func addFeedRows(_ swims: [Projection], feed: String) {
       addDays(swims) { swim in
@@ -383,8 +286,8 @@ final class MeetStartsView: UIStackView {
       }
     }
 
-    let showUpcomingSection = (feedPhase == .all || feedPhase == .upcoming) && !visibleUpcoming.isEmpty
-    let showRecentSection = (feedPhase == .all || feedPhase == .recent) && !visibleRecent.isEmpty
+    let showUpcomingSection = showsPhase(.upcoming) && !visibleUpcoming.isEmpty
+    let showRecentSection = showsPhase(.recent) && !visibleRecent.isEmpty
 
     // Live-first: Upcoming starts on top when present, followed by Recent results.
     if showUpcomingSection {
@@ -408,15 +311,6 @@ final class MeetStartsView: UIStackView {
       var items: [UIView] = [text(message, size: 15, color: .secondaryLabel)]
       if recent.isEmpty && upcoming.isEmpty {
         items.append(action("Suchen →", accent: true) { [weak self] in self?.onSearch?() })
-      } else {
-        items.append(action("Filter zurücksetzen", accent: true) { [weak self] in
-          self?.followScope = .all
-          self?.clubSwimmerFilter = nil
-          self?.feedPhase = .all
-          self?.dayFilter = nil
-          self?.finalsOnly = false
-          self?.onFilterChange?()
-        })
       }
       let hint = stack(items, spacing: 10, padding: .init(top: 14, leading: 14, bottom: 14, trailing: 14))
       hint.alignment = .leading
@@ -448,30 +342,16 @@ final class MeetStartsView: UIStackView {
 
     let upcomingAll = ordered.filter { ($0["phase"] as? String) != "done" }
     let doneAll = ordered.filter { ($0["phase"] as? String) == "done" }
-    if feedPhase == .upcoming && upcomingAll.isEmpty { feedPhase = .all }
-    if feedPhase == .recent && doneAll.isEmpty { feedPhase = .all }
-
+    let availableDays = updateFeedFilters(ordered, upcoming: upcomingAll.count, recent: doneAll.count)
     let finalsCount = ordered.filter(isFinalRound).count
-    if finalsOnly && finalsCount == 0 { finalsOnly = false }
-
-    let phaseBase: [Projection] = {
-      let base: [Projection]
-      switch feedPhase {
-      case .all: base = ordered
-      case .upcoming: base = upcomingAll
-      case .recent: base = doneAll
-      }
-      return finalsOnly ? base.filter(isFinalRound) : base
-    }()
-    let availableDays = Array(Set(phaseBase.compactMap { $0["date"] as? String }.filter { !$0.isEmpty })).sorted()
-    if let dayFilter, !availableDays.contains(dayFilter) { self.dayFilter = nil }
-
-    let visible = phaseBase.filter { dayFilter == nil || $0["date"] as? String == dayFilter }
+    let visible = ordered.filter {
+      showsPhase(($0["phase"] as? String) == "done" ? .recent : .upcoming) && matchesDayAndRound($0)
+    }
     let badges = visible.map { badge($0, now: now) }
 
     let state: NSDictionary = [
       "mode": "swimmer-profile", "id": id, "swims": ordered,
-      "phase": feedPhase.rawValue, "day": dayFilter as Any? ?? NSNull(),
+      "phase": feedPhases.map(\.rawValue).sorted(), "day": selectedDays.sorted(),
       "finalsOnly": finalsOnly, "today": today,
       "badges": badges.map { [$0.value, $0.unit] },
       "typeSize": traitCollection.preferredContentSizeCategory.rawValue,
@@ -483,51 +363,11 @@ final class MeetStartsView: UIStackView {
       expanded = ordered.first { $0["phase"] as? String == "next" }.map(key)
     }
     if let expanded, !visible.contains(where: { key($0) == expanded }) { self.expanded = nil }
-    arrangedSubviews.forEach { $0.removeFromSuperview() }
+    clearArrangedSubviews()
     rows.removeAll()
 
-    // Filter bar: Anstehend / Ergebnisse, Heute / weekdays, Finals
-    let showPhaseChips = !upcomingAll.isEmpty && !doneAll.isEmpty
-    let showDayChips = availableDays.count > 1
-    let showFinalsChip = finalsCount > 0 && finalsCount < ordered.count
-    if showPhaseChips || showDayChips || showFinalsChip {
-      var filterButtons: [UIButton] = []
-      if showPhaseChips {
-        filterButtons.append(filterChip("Anstehend", count: upcomingAll.count,
-                                        selected: feedPhase == .upcoming, secondary: true) { [weak self] in
-          guard let self else { return }
-          feedPhase = feedPhase == .upcoming ? .all : .upcoming
-          onFilterChange?()
-        })
-        filterButtons.append(filterChip("Ergebnisse", count: doneAll.count,
-                                        selected: feedPhase == .recent, secondary: true) { [weak self] in
-          guard let self else { return }
-          feedPhase = feedPhase == .recent ? .all : .recent
-          onFilterChange?()
-        })
-      }
-      if showDayChips {
-        for day in availableDays {
-          let label = day == today
-            ? "Heute"
-            : (Self.dateFormat.date(from: day).map { Self.weekdayFormat.string(from: $0).capitalized } ?? day)
-          filterButtons.append(filterChip(label, count: nil, selected: dayFilter == day, secondary: true) { [weak self] in
-            guard let self else { return }
-            dayFilter = dayFilter == day ? nil : day
-            onFilterChange?()
-          })
-        }
-      }
-      if showFinalsChip {
-        filterButtons.append(filterChip("Finals", count: finalsCount,
-                                        selected: finalsOnly, secondary: true) { [weak self] in
-          guard let self else { return }
-          finalsOnly.toggle()
-          onFilterChange?()
-        })
-      }
-      addRail(filterButtons, identifier: "profile-view-filters", height: 28)
-    }
+    addFeedFilters(identifier: "profile", upcoming: upcomingAll.count, recent: doneAll.count,
+                   finals: finalsCount, days: availableDays, today: today, includeReset: true)
 
     guard !visible.isEmpty else {
       let msg = ordered.isEmpty ? "Keine Einzelstarts bei diesem Wettkampf." : "Keine Starts für diese Auswahl."
@@ -558,72 +398,44 @@ final class MeetStartsView: UIStackView {
     }
     let members = people.map { (id: $0.key, person: $0.value, count: counts[$0.key] ?? 0) }
       .sorted { nameOf($0.person).localizedCaseInsensitiveCompare(nameOf($1.person)) == .orderedAscending }
-    if let clubSwimmerFilter, people[clubSwimmerFilter] == nil {
-      self.clubSwimmerFilter = nil
-    }
+    clubSwimmerIDs.formIntersection(people.keys)
 
     func matchesMember(_ swim: Projection) -> Bool {
-      guard let clubSwimmerFilter else { return true }
-      return (swim["swimmer"] as? Projection)?["id"] as? String == clubSwimmerFilter
+      let id = (swim["swimmer"] as? Projection)?["id"] as? String ?? ""
+      return clubSwimmerIDs.isEmpty || clubSwimmerIDs.contains(id)
     }
 
     let scopedUpcoming = upcoming.filter(matchesMember)
     let scopedRecent = completed.filter(matchesMember)
     let scopedAll = scopedUpcoming + scopedRecent
 
-    if feedPhase == .upcoming && scopedUpcoming.isEmpty { feedPhase = .all }
-    if feedPhase == .recent && scopedRecent.isEmpty { feedPhase = .all }
+    let availableDays = updateFeedFilters(scopedAll, upcoming: scopedUpcoming.count, recent: scopedRecent.count)
     let finalsCount = scopedAll.filter(isFinalRound).count
-    if finalsOnly && finalsCount == 0 { finalsOnly = false }
-
-    let phaseSwims: [Projection] = {
-      let base: [Projection]
-      switch feedPhase {
-      case .all: base = scopedAll
-      case .upcoming: base = scopedUpcoming
-      case .recent: base = scopedRecent
-      }
-      return finalsOnly ? base.filter(isFinalRound) : base
-    }()
-    let availableDays = Array(Set(phaseSwims.compactMap { $0["date"] as? String }.filter { !$0.isEmpty })).sorted()
-    if let dayFilter, !availableDays.contains(dayFilter) { self.dayFilter = nil }
-
-    let visibleUpcoming = scopedUpcoming.filter {
-      (!finalsOnly || isFinalRound($0)) && (dayFilter == nil || $0["date"] as? String == dayFilter)
-    }
-    let visibleRecent = scopedRecent.filter {
-      (!finalsOnly || isFinalRound($0)) && (dayFilter == nil || $0["date"] as? String == dayFilter)
-    }
+    let visibleUpcoming = scopedUpcoming.filter(matchesDayAndRound)
+    let visibleRecent = scopedRecent.filter(matchesDayAndRound)
     let upcomingBadges = visibleUpcoming.map { badge($0, now: now) }
 
     let state: NSDictionary = [
       "mode": "club-profile", "club": club, "upcoming": upcoming, "completed": completed,
-      "member": clubSwimmerFilter as Any? ?? NSNull(),
-      "phase": feedPhase.rawValue, "day": dayFilter as Any? ?? NSNull(),
+      "member": clubSwimmerIDs.sorted(),
+      "phase": feedPhases.map(\.rawValue).sorted(), "day": selectedDays.sorted(),
       "finalsOnly": finalsOnly, "today": today,
       "upcomingBadges": upcomingBadges.map { [$0.value, $0.unit] },
       "typeSize": traitCollection.preferredContentSizeCategory.rawValue,
     ]
     guard state != lastRender else { return }
     lastRender = state
-    arrangedSubviews.forEach { $0.removeFromSuperview() }
+    clearArrangedSubviews()
     rows.removeAll()
 
     // 1. Club roster rail (tap to filter, long-press to peek & open swimmer profile)
     if members.count > 1 {
       var rosterButtons: [UIButton] = []
-      let allBtn = filterChip("Alle", count: upcoming.count + completed.count,
-                              selected: clubSwimmerFilter == nil, secondary: false) { [weak self] in
-        guard let self, clubSwimmerFilter != nil else { return }
-        clubSwimmerFilter = nil
-        onFilterChange?()
-      }
-      rosterButtons.append(allBtn)
       for member in members {
         let btn = filterChip(nameOf(member.person), count: member.count,
-                             selected: clubSwimmerFilter == member.id, secondary: false) { [weak self] in
+                             selected: clubSwimmerIDs.contains(member.id), secondary: false) { [weak self] in
           guard let self else { return }
-          clubSwimmerFilter = clubSwimmerFilter == member.id ? nil : member.id
+          Self.toggleFilter(member.id, in: &clubSwimmerIDs)
           onFilterChange?()
         }
         attachPreviewMenu(to: btn,
@@ -637,50 +449,10 @@ final class MeetStartsView: UIStackView {
       setCustomSpacing(8, after: rosterRail)
     }
 
-    // 2. Time & round filter rail
-    let showPhaseChips = !scopedUpcoming.isEmpty && !scopedRecent.isEmpty
-    let showDayChips = availableDays.count > 1
-    let showFinalsChip = finalsCount > 0 && finalsCount < scopedAll.count
-    if showPhaseChips || showDayChips || showFinalsChip {
-      var filterButtons: [UIButton] = []
-      if showPhaseChips {
-        filterButtons.append(filterChip("Anstehend", count: scopedUpcoming.count,
-                                        selected: feedPhase == .upcoming, secondary: true) { [weak self] in
-          guard let self else { return }
-          feedPhase = feedPhase == .upcoming ? .all : .upcoming
-          onFilterChange?()
-        })
-        filterButtons.append(filterChip("Ergebnisse", count: scopedRecent.count,
-                                        selected: feedPhase == .recent, secondary: true) { [weak self] in
-          guard let self else { return }
-          feedPhase = feedPhase == .recent ? .all : .recent
-          onFilterChange?()
-        })
-      }
-      if showDayChips {
-        for day in availableDays {
-          let label = day == today
-            ? "Heute"
-            : (Self.dateFormat.date(from: day).map { Self.weekdayFormat.string(from: $0).capitalized } ?? day)
-          filterButtons.append(filterChip(label, count: nil, selected: dayFilter == day, secondary: true) { [weak self] in
-            guard let self else { return }
-            dayFilter = dayFilter == day ? nil : day
-            onFilterChange?()
-          })
-        }
-      }
-      if showFinalsChip {
-        filterButtons.append(filterChip("Finals", count: finalsCount,
-                                        selected: finalsOnly, secondary: true) { [weak self] in
-          guard let self else { return }
-          finalsOnly.toggle()
-          onFilterChange?()
-        })
-      }
-      addRail(filterButtons, identifier: "club-view-filters", height: 28)
-    }
+    addFeedFilters(identifier: "club", upcoming: scopedUpcoming.count, recent: scopedRecent.count,
+                   finals: finalsCount, days: availableDays, today: today, includeReset: true)
 
-    let showNames = clubSwimmerFilter == nil
+    let showNames = clubSwimmerIDs.count != 1
     func addFeed(_ swims: [Projection], feed: String) {
       addDays(swims) { swim in
         guard let person = swim["swimmer"] as? Projection, let id = person["id"] as? String else { return UIView() }
@@ -695,8 +467,8 @@ final class MeetStartsView: UIStackView {
       }
     }
 
-    let showUpcomingSection = (feedPhase == .all || feedPhase == .upcoming) && !visibleUpcoming.isEmpty
-    let showRecentSection = (feedPhase == .all || feedPhase == .recent) && !visibleRecent.isEmpty
+    let showUpcomingSection = showsPhase(.upcoming) && !visibleUpcoming.isEmpty
+    let showRecentSection = showsPhase(.recent) && !visibleRecent.isEmpty
 
     if showUpcomingSection {
       if showRecentSection { addSection("Anstehend", count: visibleUpcoming.count) }
@@ -732,10 +504,97 @@ final class MeetStartsView: UIStackView {
     addArrangedSubview(line)
   }
 
+  private static func toggleFilter<Value>(_ value: Value, in selection: inout Set<Value>) {
+    if !selection.insert(value).inserted { selection.remove(value) }
+  }
+
+  private var hasActiveFilters: Bool {
+    !followedSelection.isEmpty || !clubSwimmerIDs.isEmpty || !feedPhases.isEmpty || !selectedDays.isEmpty || finalsOnly
+  }
+
+  private func showsPhase(_ phase: FeedPhase) -> Bool {
+    feedPhases.isEmpty || feedPhases.contains(phase)
+  }
+
+  private func matchesDayAndRound(_ swim: Projection) -> Bool {
+    (!finalsOnly || isFinalRound(swim)) && (selectedDays.isEmpty || selectedDays.contains(swim["date"] as? String ?? ""))
+  }
+
+  private func updateFeedFilters(_ swims: [Projection], upcoming: Int, recent: Int) -> [String] {
+    if upcoming == 0 { feedPhases.remove(.upcoming) }
+    if recent == 0 { feedPhases.remove(.recent) }
+    if !swims.contains(where: isFinalRound) { finalsOnly = false }
+    let days = Set(swims.compactMap { $0["date"] as? String }.filter { !$0.isEmpty })
+    selectedDays.formIntersection(days.count > 1 ? days : [])
+    return days.sorted()
+  }
+
+  private func resetChip(identifier: String) -> UIButton {
+    DS.filterResetChip(traits: traitCollection, identifier: identifier) { [weak self] in
+      guard let self else { return }
+      followedSelection.removeAll()
+      clubSwimmerIDs.removeAll()
+      feedPhases.removeAll()
+      selectedDays.removeAll()
+      finalsOnly = false
+      onFilterChange?()
+    }
+  }
+
+  private func addFeedFilters(identifier: String, upcoming: Int, recent: Int, finals: Int,
+                              days: [String], today: String, includeReset: Bool = false) {
+    var buttons: [UIButton] = []
+    if includeReset && hasActiveFilters { buttons.append(resetChip(identifier: "\(identifier)-reset")) }
+    if (upcoming > 0 && recent > 0) || !feedPhases.isEmpty {
+      let phases: [(FeedPhase, String, Int)] = [(.upcoming, "Anstehend", upcoming), (.recent, "Ergebnisse", recent)]
+      for (phase, title, count) in phases where count > 0 || feedPhases.contains(phase) {
+        let button = filterChip(title, count: count, selected: feedPhases.contains(phase), secondary: true) { [weak self] in
+          guard let self else { return }
+          Self.toggleFilter(phase, in: &feedPhases)
+          onFilterChange?()
+        }
+        button.accessibilityIdentifier = "\(identifier)-phase-\(phase.rawValue)"
+        buttons.append(button)
+      }
+    }
+    if days.count > 1 {
+      for day in days {
+        let formatter = days.count > 7 ? Self.dayFormat : Self.weekdayFormat
+        let label = day == today ? "Heute" : (Self.dateFormat.date(from: day).map(formatter.string(from:)) ?? day)
+        let button = filterChip(label, count: nil, selected: selectedDays.contains(day), secondary: true) { [weak self] in
+          guard let self else { return }
+          Self.toggleFilter(day, in: &selectedDays)
+          onFilterChange?()
+        }
+        button.accessibilityIdentifier = "\(identifier)-day-\(day)"
+        buttons.append(button)
+      }
+    }
+    if finals > 0 && (finals < upcoming + recent || finalsOnly) {
+      let button = filterChip("Finals", count: finals, selected: finalsOnly, secondary: true) { [weak self] in
+        guard let self else { return }
+        finalsOnly.toggle()
+        onFilterChange?()
+      }
+      button.accessibilityIdentifier = "\(identifier)-finals"
+      buttons.append(button)
+    }
+    if !buttons.isEmpty { addRail(buttons, identifier: "\(identifier)-view-filters", height: 28) }
+  }
+
+  private func clearArrangedSubviews() {
+    railOffsets.removeAll()
+    for view in arrangedSubviews {
+      if let rail = view as? UIScrollView, let id = rail.accessibilityIdentifier { railOffsets[id] = rail.contentOffset }
+      view.removeFromSuperview()
+    }
+  }
+
   @discardableResult
-  private func addRail(_ buttons: [UIButton], identifier: String = "followed-shortcuts", height: CGFloat = 32) -> UIScrollView {
+  private func addRail(_ buttons: [UIButton], identifier: String, height: CGFloat) -> UIScrollView {
     let rail = DS.rail(buttons, identifier: identifier, minHeight: height, spacing: 6)
     addArrangedSubview(rail)
+    rail.contentOffset = railOffsets[identifier] ?? .zero
     return rail
   }
 
@@ -1252,12 +1111,19 @@ final class MeetStartsView: UIStackView {
       var eventActions: [UIView] = []
       // Event drill-downs can expose entrants that are not knowable for a speculative final.
       if !possible {
-        eventActions.append(drawerAction("WK", icon: "rectangle.grid.1x2", id: "event", label: "Wettkampf öffnen") { [weak self] in
-          self?.onEvent?(event)
-        })
+        if swim["heatCount"] as? Int != 1 {
+          eventActions.append(drawerAction("WK", icon: "rectangle.grid.1x2", id: "event", label: "Wettkampf öffnen") { [weak self] in
+            self?.onEvent?(event)
+          })
+        }
         if let heat = swim["heatId"] as? String {
           eventActions.append(drawerAction("Lauf", icon: "rectangle.split.3x1", id: "heat", label: "Lauf \(swim["heat"] ?? "") öffnen") { [weak self] in
             self?.onHeat?(event, heat)
+          })
+        }
+        if swim["heatCount"] as? Int == 1, swim["heatId"] as? String == nil {
+          eventActions.append(drawerAction("Lauf", icon: "rectangle.split.3x1", id: "heat", label: "Lauf öffnen") { [weak self] in
+            self?.onEvent?(event)
           })
         }
         eventActions.append(drawerAction("Platzierung", icon: "list.number", id: "total-results", label: "Platzierung, Gesamtergebnis öffnen") { [weak self] in

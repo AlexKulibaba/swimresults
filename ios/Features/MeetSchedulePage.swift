@@ -12,8 +12,8 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
   var onPreviewTotalResults: ((String) -> UIViewController?)?
   var onHeat: ((String, String) -> Void)?
 
-  private enum Filter: Hashable { case session, status, round, gender, stroke, followed }
-  private var filters: [Filter: String] = [:]
+  private enum Filter: Hashable { case day, status, round, gender, stroke, scope }
+  private var filters: [Filter: Set<String>] = [:]
   private var rails: [String: UIScrollView] = [:]
   private var lastProjection: NSDictionary?
   private var visible: [Group] = []
@@ -30,7 +30,7 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     let events: [Fields]
   }
   private static let strokes = [("FREE", "Freistil"), ("BACK", "Rücken"), ("BREAST", "Brust"),
-                                ("FLY", "Schmetterling"), ("MEDLEY", "Lagen")]
+                                ("FLY", "Schmetterling"), ("MEDLEY", "Lagen"), ("relay", "Staffel")]
   private static func dateFormatter(_ format: String, locale: String) -> DateFormatter {
     let parser = DateFormatter()
     parser.locale = Locale(identifier: locale)
@@ -38,7 +38,8 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     return parser
   }
   private static let isoDay = dateFormatter("yyyy-MM-dd", locale: "en_US_POSIX")
-  private static let germanDay = dateFormatter("EEE, dd.MM.", locale: "de_DE")
+  private static let weekday = dateFormatter("EE", locale: "de_DE")
+  private static let germanDay = dateFormatter("EE, dd.MM.", locale: "de_DE")
 
   override init() {
     super.init()
@@ -70,7 +71,7 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
         ownEvents.insert(swim.eventId)
         if let heatID = swim.heatId { ownHeats.insert(heatID) }
       }
-      if direct.contains(swim.swimmerId) || mine || clubNames.contains(swim.club) {
+      if direct.contains(swim.swimmerId) || clubNames.contains(swim.club) {
         followedSwimmers[swim.eventId, default: []].insert(swim.swimmerId)
         if let heatID = swim.heatId { followedHeats.insert(heatID) }
       }
@@ -83,14 +84,14 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
         if let heatID = team.heatId { ownHeats.insert(heatID) }
       }
       let followsClub = clubNames.contains(team.club)
-      let followedMembers = members.filter { followsClub || direct.contains($0) || $0 == myID }
+      let followedMembers = members.filter { followsClub || direct.contains($0) }
       if followsClub || !followedMembers.isEmpty {
         followedSwimmers[team.eventId, default: []].formUnion(followedMembers)
         if let heatID = team.heatId { followedHeats.insert(heatID) }
       }
     }
     let followedSwimmerCounts = followedSwimmers.mapValues(\.count)
-    let strokeByID = Dictionary(meet.events.map { ($0.id, $0.stroke) }, uniquingKeysWith: { first, _ in first })
+    let strokeByID = Dictionary(meet.events.map { ($0.id, $0.relayCount == nil ? $0.stroke : "relay") }, uniquingKeysWith: { first, _ in first })
     let state: NSDictionary = ["groups": groups, "followed": followedSwimmerCounts, "own": ownEvents.sorted(),
                                "followedHeats": followedHeats.sorted(), "ownHeats": ownHeats.sorted(),
                                "strokes": strokeByID, "total": meet.events.count,
@@ -105,21 +106,26 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     let strokes = Self.strokes.filter { presentStrokes.contains($0.0) }
     let rounds = Set(meet.events.map(\.round))
     let genders = Set(meet.events.map(\.gender))
-    if followedSwimmerCounts.isEmpty { filters[.followed] = nil }
-    if let number = filters[.session], !sessions.contains(where: { $0.number == number }) { filters[.session] = nil }
-    if let round = filters[.round], !rounds.contains(round) { filters[.round] = nil }
-    if !genders.isSuperset(of: ["F", "M"]) { filters[.gender] = nil }
-    if let stroke = filters[.stroke], !strokes.contains(where: { $0.0 == stroke }) { filters[.stroke] = nil }
+    let days = Set(sessions.map(\.date).filter { !$0.isEmpty }).sorted()
+    let genderOptions = [("F", "Weiblich"), ("M", "Männlich"), ("X", "Mixed")].filter { genders.contains($0.0) }
+    var scopes: Set<String> = []
+    if !ownEvents.isEmpty { scopes.insert("mine") }
+    if !followedSwimmerCounts.isEmpty { scopes.insert("followed") }
+    retainOptions(.day, days.count > 1 ? Set(days) : [])
+    retainOptions(.round, rounds)
+    retainOptions(.gender, genderOptions.count > 1 ? Set(genderOptions.map(\.0)) : [])
+    retainOptions(.stroke, presentStrokes)
+    retainOptions(.scope, scopes)
     visible = sessions.compactMap { group in
-      if let session = filters[.session], group.number != session { return nil }
+      guard matches(.day, group.date) else { return nil }
       let events = group.events.filter { event in
         let id = event["id"] as? String ?? ""
-        let finished = event["state"] as? String == "finished"
-        if let status = filters[.status], (status == "finished") != finished { return false }
-        if let round = filters[.round], event["round"] as? String != round { return false }
-        if let gender = filters[.gender], event["gender"] as? String != gender { return false }
-        if let stroke = filters[.stroke], strokeByID[id] != stroke { return false }
-        return filters[.followed] == nil || followedSwimmerCounts[id] != nil
+        let status = event["state"] as? String == "finished" ? "finished" : "open"
+        guard matches(.status, status), matches(.round, event["round"] as? String),
+              matches(.gender, event["gender"] as? String), matches(.stroke, strokeByID[id]) else { return false }
+        guard let scope = filters[.scope] else { return true }
+        return (scope.contains("mine") && ownEvents.contains(id))
+          || (scope.contains("followed") && followedSwimmerCounts[id] != nil)
       }
       return events.isEmpty ? nil : Group(number: group.number, date: group.date, time: group.time, events: events)
     }
@@ -149,12 +155,10 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     counter.setContentCompressionResistancePriority(.required, for: .horizontal)
     var headingItems: [UIView] = [title, counter]
     if !filters.isEmpty {
-      let reset = scheduleChip("×", selected: false, secondary: true, traits: traits) { [weak self] in
+      let reset = DS.filterResetChip(traits: traits, identifier: "schedule-reset") { [weak self] in
         self?.filters.removeAll()
         self?.changedFilter()
       }
-      reset.accessibilityIdentifier = "schedule-reset"
-      reset.accessibilityLabel = "Filter zurücksetzen"
       headingItems.append(reset)
     }
     headingItems.append(UIView())
@@ -170,30 +174,37 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
 
     let filterRails = scheduleStack([], spacing: 4)
 
-    // Rail 1: Sections (Abschnitte)
-    if sessions.count > 1 {
-      let all = scheduleChip("Alle", selected: filters[.session] == nil, secondary: false, traits: traits) { [weak self] in
-        self?.set(.session, nil)
+    if days.count > 1 {
+      let shortLabels = days.map { day in
+        Self.isoDay.date(from: day).map { Self.weekday.string(from: $0).trimmingCharacters(in: CharacterSet(charactersIn: ".")) } ?? day
       }
-      rail("Abschnitt", [all] + sessions.map {
-        option(.session, $0.number, "Abschn. \($0.number)", secondary: false, traits: traits)
+      let duplicateWeekdays = Set(shortLabels).count < shortLabels.count
+      rail("Wettkampftage", zip(days, shortLabels).map { day, short in
+        let label = duplicateWeekdays
+          ? (Self.isoDay.date(from: day).map { Self.germanDay.string(from: $0) } ?? day)
+          : short
+        return option(.day, day, label, secondary: false, traits: traits)
       }, offsets, in: filterRails, height: 28)
     }
 
-    // Rail 2: High-frequency quick filters + compact "Filter ⌄" menu for secondary filters.
     if !meet.events.isEmpty {
-      var quick = [UIButton]()
-      if !followedSwimmerCounts.isEmpty {
-        quick.append(option(.followed, "yes", "Meine / Gefolgte", count: followedSwimmerCounts.count, secondary: true, traits: traits))
+      var quick = [
+        option(.status, "open", "Offen / Läuft", secondary: true, traits: traits),
+        option(.status, "finished", "Beendet", secondary: true, traits: traits),
+      ]
+      for (code, title) in [("FIN", "Finals"), ("PRE", "Vorläufe"), ("SEM", "Halbfinals"), ("TIM", "Zeitläufe")] where rounds.contains(code) {
+        quick.append(option(.round, code, title, secondary: true, traits: traits))
       }
-      quick.append(option(.status, "open", "Offen / Läuft", secondary: true, traits: traits))
-      if rounds.contains("FIN") {
-        quick.append(option(.round, "FIN", "Finals", secondary: true, traits: traits))
+      if scopes.contains("mine") {
+        quick.append(option(.scope, "mine", "Meine", count: ownEvents.count, secondary: true, traits: traits))
       }
-      if let menuButton = secondaryFilterMenuButton(rounds: rounds, genders: genders, traits: traits) {
-        quick.append(menuButton)
+      if scopes.contains("followed") {
+        quick.append(option(.scope, "followed", "Gefolgt", count: followedSwimmerCounts.count, secondary: true, traits: traits))
       }
-      rail("Status, Runde und Geschlecht", quick, offsets, in: filterRails, height: 26)
+      if genderOptions.count > 1 {
+        quick += genderOptions.map { option(.gender, $0.0, $0.1, secondary: true, traits: traits) }
+      }
+      rail("Status, Runde, Personen und Geschlecht", quick, offsets, in: filterRails, height: 26)
       if !strokes.isEmpty {
         rail("Schwimmart", strokes.map { option(.stroke, $0.0, $0.1, secondary: false, traits: traits) },
              offsets, in: filterRails, height: 26)
@@ -231,64 +242,29 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     return nil
   }
 
-  private func secondaryFilterMenuButton(rounds: Set<String>, genders: Set<String>,
-                                         traits: UITraitCollection) -> UIButton? {
-    var sections: [UIMenuElement] = []
-
-    let statusActions = [
-      menuAction("Beendet", filter: .status, value: "finished"),
-    ]
-    sections.append(UIMenu(title: "Status", options: .displayInline, children: statusActions))
-
-    var roundActions: [UIAction] = []
-    if rounds.contains("PRE") { roundActions.append(menuAction("Vorläufe", filter: .round, value: "PRE")) }
-    if !roundActions.isEmpty {
-      sections.append(UIMenu(title: "Runde", options: .displayInline, children: roundActions))
-    }
-
-    if genders.isSuperset(of: ["F", "M"]) {
-      sections.append(UIMenu(title: "Geschlecht", options: .displayInline, children: [
-        menuAction("Weiblich", filter: .gender, value: "F"),
-        menuAction("Männlich", filter: .gender, value: "M"),
-      ]))
-    }
-
-    guard !sections.isEmpty else { return nil }
-
-    let activeSecondary = (filters[.status] == "finished" ? 1 : 0)
-      + (filters[.round] == "PRE" ? 1 : 0)
-      + (filters[.gender] != nil ? 1 : 0)
-
-    let button = scheduleChip("Filter", count: activeSecondary > 0 ? activeSecondary : nil,
-                              selected: activeSecondary > 0, secondary: true,
-                              trailingImage: "chevron.down", traits: traits) {}
-    button.menu = UIMenu(children: sections)
-    button.showsMenuAsPrimaryAction = true
-    button.accessibilityIdentifier = "schedule-more-filters"
-    return button
+  private func matches(_ filter: Filter, _ value: String?) -> Bool {
+    guard let selected = filters[filter] else { return true }
+    return value.map(selected.contains) ?? false
   }
 
-  private func menuAction(_ title: String, filter: Filter, value: String) -> UIAction {
-    UIAction(title: title, state: filters[filter] == value ? .on : .off) { [weak self] _ in
-      guard let self else { return }
-      set(filter, filters[filter] == value ? nil : value)
-    }
+  private func retainOptions(_ filter: Filter, _ options: Set<String>) {
+    guard let selected = filters[filter] else { return }
+    let valid = selected.intersection(options)
+    filters[filter] = valid.isEmpty ? nil : valid
   }
 
   private func option(_ filter: Filter, _ value: String, _ title: String, count: Int? = nil,
                       secondary: Bool, traits: UITraitCollection) -> UIButton {
-    let button = scheduleChip(title, count: count, selected: filters[filter] == value,
-                              secondary: secondary, traits: traits) { [weak self] in
+    let label = count.map { "\(title) \($0)" } ?? title
+    return DS.chip(label, tier: secondary ? .secondary : .primary,
+                   selected: filters[filter]?.contains(value) == true, traits: traits,
+                   identifier: "schedule-\(filter)-\(value)") { [weak self] in
       guard let self else { return }
-      set(filter, filters[filter] == value ? nil : value)
+      var selected = filters[filter] ?? []
+      if !selected.insert(value).inserted { selected.remove(value) }
+      filters[filter] = selected.isEmpty ? nil : selected
+      changedFilter()
     }
-    button.accessibilityIdentifier = "schedule-\(filter)-\(value)"
-    return button
-  }
-  private func set(_ filter: Filter, _ value: String?) {
-    guard filters[filter] != value else { return }
-    filters[filter] = value
-    changedFilter()
   }
   private func changedFilter() {
     lastProjection = nil
@@ -360,6 +336,8 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
     let event = visible[indexPath.section].events[indexPath.row]
     guard let id = event["id"] as? String else { return nil }
     let hasResults = event["hasResults"] as? Bool == true
+    let heats = event["heats"] as? [Fields] ?? []
+    let singleHeat = heats.count == 1 ? heats.first?["id"] as? String : nil
     return UIContextMenuConfiguration(
       identifier: [id, hasResults ? "results" : "heats"] as NSArray,
       previewProvider: { [weak self] in
@@ -371,8 +349,9 @@ final class MeetSchedulePage: NSObject, UITableViewDataSource, UITableViewDelega
             self?.onTotalResults?(id)
           })
         }
-        actions.append(UIAction(title: "Alle Läufe", image: UIImage(systemName: "rectangle.grid.1x2")) { _ in
-          self?.onEvent?(id)
+        actions.append(UIAction(title: singleHeat == nil ? "Alle Läufe" : "Lauf", image: UIImage(systemName: "rectangle.grid.1x2")) { _ in
+          if let singleHeat { self?.onHeat?(id, singleHeat) }
+          else { self?.onEvent?(id) }
         })
         return UIMenu(children: actions)
       })
@@ -514,7 +493,7 @@ private final class ScheduleEventCell: UITableViewCell {
       guard let id = heat["id"] as? String else { return nil }
       return heatButton(heat, isMine: ownHeats.contains(id), followed: followedHeats.contains(id)) { onHeat(id) }
     }
-    if !heatButtons.isEmpty { drawer.addArrangedSubview(heatStrip(heatButtons)) }
+    if heatButtons.count > 1 { drawer.addArrangedSubview(heatStrip(heatButtons)) }
     func action(_ title: String, icon: String, primary: Bool, handler: @escaping () -> Void) -> UIButton {
       var config = UIButton.Configuration.plain()
       config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
@@ -537,8 +516,13 @@ private final class ScheduleEventCell: UITableViewCell {
       button.titleLabel?.numberOfLines = 1
       return button
     }
-    let all = action("Alle Läufe", icon: "rectangle.grid.1x2", primary: false, handler: onEvent)
-    let actions = (hasResults ? [action("Gesamtergebnis", icon: "list.number", primary: true, handler: onTotalResults)] : []) + [all]
+    let singleHeat = heats.count == 1 ? heats.first?["id"] as? String : nil
+    let heatAction = action(singleHeat == nil ? "Alle Läufe" : "Lauf", icon: "rectangle.grid.1x2", primary: false) {
+      if let singleHeat { onHeat(singleHeat) }
+      else { onEvent() }
+    }
+    heatAction.accessibilityIdentifier = singleHeat == nil ? "schedule-all-heats" : "schedule-single-heat"
+    let actions = (hasResults ? [action("Gesamtergebnis", icon: "list.number", primary: true, handler: onTotalResults)] : []) + [heatAction]
     let actionRow = scheduleStack(actions, axis: large ? .vertical : .horizontal, spacing: 8)
     if !large { actionRow.distribution = .fillEqually }
     drawer.addArrangedSubview(actionRow)
@@ -659,13 +643,4 @@ private func scheduleLabel(_ value: String, style: UIFont.TextStyle, color: UICo
 
 private func scheduleStack(_ views: [UIView], axis: NSLayoutConstraint.Axis = .vertical, spacing: CGFloat = 0) -> UIStackView {
   DS.stack(views, axis: axis, spacing: spacing)
-}
-
-private func scheduleChip(_ title: String, count: Int? = nil, selected: Bool = false, secondary: Bool = false,
-                          trailingImage: String? = nil, traits: UITraitCollection,
-                          handler: @escaping () -> Void) -> UIButton {
-  let label = count.map { "\(title) \($0)" } ?? title
-  let trailingIcon = trailingImage.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) }
-  return DS.chip(label, tier: secondary ? .secondary : .primary, selected: selected,
-                 trailingIcon: trailingIcon, traits: traits, action: handler)
 }

@@ -1,19 +1,6 @@
 import UIKit
 
 @MainActor final class MeetSearchPage: NSObject, UITableViewDataSource, UITableViewDelegate {
-  enum Scope: Int, CaseIterable {
-    case all, swimmers, clubs, events
-
-    var title: String {
-      switch self {
-      case .all: "Alle"
-      case .swimmers: "Schwimmer"
-      case .clubs: "Vereine"
-      case .events: "Wettkämpfe"
-      }
-    }
-  }
-
   struct Item {
     var title: String
     var detail: String

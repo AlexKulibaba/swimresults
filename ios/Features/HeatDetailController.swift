@@ -120,12 +120,14 @@ final class HeatDetailController: UITableViewController {
     hero.directionalLayoutMargins = .init(top: 14, leading: 14, bottom: 14, trailing: 14)
     DS.styleCard(hero, traits: traitCollection)
     header.addArrangedSubview(hero)
-    let previous = neighbor(data["prevHeat"], leading: true)
-    let next = neighbor(data["nextHeat"], leading: false)
-    let all = heatButton("Alle Läufe", accent: true) { [weak self] in self?.onAll?() }
-    let nav = DS.stack([previous, all, next], horizontal: !traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
-    nav.distribution = .fillEqually
-    header.addArrangedSubview(nav)
+    if (heat["heatCount"] as? Int ?? 0) > 1 {
+      let previous = neighbor(data["prevHeat"], leading: true)
+      let next = neighbor(data["nextHeat"], leading: false)
+      let all = heatButton("Alle Läufe", accent: true) { [weak self] in self?.onAll?() }
+      let nav = DS.stack([previous, all, next], horizontal: !traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+      nav.distribution = .fillEqually
+      header.addArrangedSubview(nav)
+    }
     if lanes.isEmpty {
       header.addArrangedSubview(DS.label("In diesem Lauf sind keine Bahnen belegt.", style: .body, color: .secondaryLabel))
     } else {

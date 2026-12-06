@@ -14,9 +14,9 @@ final class TotalResultsViewController: UITableViewController {
   private let header = DS.stack([], spacing: 8)
   private var rail: UIScrollView?
   private var lastSnapshot: NSDictionary?
-  private var selectedGroup = EventResultRanking.open
+  private var selectedGroups: Set<String> = []
   private var followedOnly = false
-  private var sections: [[Fields]] = []
+  private var sections: [(group: String, rows: [Fields])] = []
   private var medals = false
   private var tick: Timer?
 
@@ -81,19 +81,27 @@ final class TotalResultsViewController: UITableViewController {
     let groups = (projection["groups"] as? [Fields] ?? []).compactMap { group -> (name: String, kind: EventResultRanking.GroupKind)? in
       guard let name = group["name"] as? String, let rawKind = group["kind"] as? String,
             let kind = EventResultRanking.GroupKind(rawValue: rawKind) else { return nil }
-      return (name, kind)
+      return kind == .open ? nil : (name, kind)
     }
-    let groupKind = groups.first { $0.name == selectedGroup }?.kind ?? .open
-    if groupKind == .open { selectedGroup = EventResultRanking.open }
+    selectedGroups.formIntersection(groups.map(\.name))
     let hasFollowed = marks.contains { $0 != .none }
     if !hasFollowed { followedOnly = false }
     let isOver = event?["isOver"] as? Bool == true
-    let selected = groupKind == .open ? all
-      : EventResultRanking.ranked(all, group: selectedGroup, kind: groupKind, isOver: isOver)
-    let ranked = followedOnly ? selected.filter { highlight($0) != .none } : selected
-    let finishers = ranked.filter { $0["rank"] is Int }
-    let nonFinishers = ranked.filter { !($0["rank"] is Int) }
-    sections = [finishers, nonFinishers].filter { !$0.isEmpty }
+    let rankings: [(name: String, rows: [Fields])] = selectedGroups.isEmpty
+      ? [(EventResultRanking.open, all)]
+      : groups.filter { selectedGroups.contains($0.name) }.map {
+        ($0.name, EventResultRanking.ranked(all, group: $0.name, kind: $0.kind, isOver: isOver))
+      }
+    // Rank each group independently before applying the followed filter.
+    let visible = rankings.map { ranking in
+      (name: ranking.name, rows: followedOnly ? ranking.rows.filter { highlight($0) != .none } : ranking.rows)
+    }
+    let ranked = visible.flatMap(\.rows)
+    sections = visible.flatMap { group in
+      let finishers = group.rows.filter { $0["rank"] is Int }
+      let nonFinishers = group.rows.filter { !($0["rank"] is Int) }
+      return [finishers, nonFinishers].filter { !$0.isEmpty }.map { (group.name, $0) }
+    }
     medals = isOver && event?["awardsMedals"] as? Bool == true
 
     let offset = rail?.contentOffset ?? .zero
@@ -136,9 +144,9 @@ final class TotalResultsViewController: UITableViewController {
       var chips = groups.map { groupFields in
         let group = groupFields.name
         let text = EventResultRanking.birthYear(group).map { "Jg \(String($0).suffix(2))" } ?? shortPlacementGroup(group)
-        let chip = DS.chip(text, selected: group == selectedGroup, traits: traitCollection) { [weak self] in
-          guard let self, group != selectedGroup else { return }
-          selectedGroup = group
+        let chip = DS.chip(text, selected: selectedGroups.contains(group), traits: traitCollection) { [weak self] in
+          guard let self else { return }
+          if !selectedGroups.insert(group).inserted { selectedGroups.remove(group) }
           refresh(force: true)
         }
         chip.accessibilityLabel = EventResultRanking.birthYear(group).map { "Jahrgang \($0)" } ?? group
@@ -151,11 +159,22 @@ final class TotalResultsViewController: UITableViewController {
           refresh(force: true)
         })
       }
-      let filters = DS.rail(chips, identifier: "total-results-filters", minHeight: 34)
-      rail = filters
-      header.addArrangedSubview(filters)
-      filters.contentOffset = offset
-      var summary = [metadataLabel("\(finishers.count) gewertet")]
+      if !selectedGroups.isEmpty || followedOnly {
+        chips.insert(DS.filterResetChip(traits: traitCollection, identifier: "total-results-reset") { [weak self] in
+          guard let self else { return }
+          selectedGroups.removeAll()
+          followedOnly = false
+          refresh(force: true)
+        }, at: 0)
+      }
+      if !chips.isEmpty {
+        let filters = DS.rail(chips, identifier: "total-results-filters", minHeight: 34)
+        rail = filters
+        header.addArrangedSubview(filters)
+        filters.contentOffset = offset
+      }
+      let finisherCount = ranked.filter { $0["rank"] is Int }.count
+      var summary = [metadataLabel(selectedGroups.count > 1 ? "\(finisherCount) Wertungen" : "\(finisherCount) gewertet")]
       if ranked.contains(where: { $0["isProvisional"] as? Bool == true }) { summary.append(metadataLabel("Vorläufig")) }
       header.addArrangedSubview(metadata(summary))
     }
@@ -180,24 +199,30 @@ final class TotalResultsViewController: UITableViewController {
   }
 
   override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
-  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
+  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].rows.count }
+  override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+    guard selectedGroups.count > 1,
+          section == 0 || sections[section - 1].group != sections[section].group else { return nil }
+    let group = sections[section].group
+    return EventResultRanking.birthYear(group).map { "Jahrgang \($0)" } ?? group
+  }
   override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
     let traits = tableView.traitCollection
     guard !traits.preferredContentSizeCategory.isAccessibilityCategory else { return UITableView.automaticDimension }
-    let last = indexPath.row == sections[indexPath.section].count - 1
+    let last = indexPath.row == sections[indexPath.section].rows.count - 1
     return TotalResultCell.compactHeight(for: traits, last: last)
   }
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-    let row = sections[indexPath.section][indexPath.row]
+    let row = sections[indexPath.section].rows[indexPath.row]
     let cell = tableView.dequeueReusableCell(withIdentifier: TotalResultCell.identifier) as? TotalResultCell
       ?? TotalResultCell(style: .default, reuseIdentifier: TotalResultCell.identifier)
-    cell.render(row, group: selectedGroup, awardsMedals: medals, highlight: highlight(row),
-                first: indexPath.row == 0, last: indexPath.row == sections[indexPath.section].count - 1)
+    cell.render(row, group: sections[indexPath.section].group, awardsMedals: medals, highlight: highlight(row),
+                first: indexPath.row == 0, last: indexPath.row == sections[indexPath.section].rows.count - 1)
     return cell
   }
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: !UIAccessibility.isReduceMotionEnabled)
-    let row = sections[indexPath.section][indexPath.row]
+    let row = sections[indexPath.section].rows[indexPath.row]
     if let swimmer = row["swimmer"] as? Fields {
       if row["hasDetail"] as? Bool == true, let id = swimmer["id"] as? String { onSwim?(id) }
       else { onProfile?(swimmer) }

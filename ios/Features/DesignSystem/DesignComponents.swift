@@ -99,6 +99,13 @@ extension DS {
     return button
   }
 
+  static func filterResetChip(traits: UITraitCollection, identifier: String,
+                              action: @escaping () -> Void) -> UIButton {
+    let button = chip("×", tier: .secondary, selected: false, traits: traits, identifier: identifier, action: action)
+    button.accessibilityLabel = "Filter zurücksetzen"
+    return button
+  }
+
   static func rail(_ views: [UIView], identifier: String? = nil, minHeight: CGFloat,
                    spacing: CGFloat = 6, insets: NSDirectionalEdgeInsets = .zero) -> UIScrollView {
     let scroll = UIScrollView()

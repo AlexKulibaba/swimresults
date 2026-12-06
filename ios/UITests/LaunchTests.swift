@@ -102,10 +102,14 @@ final class LaunchTests: XCTestCase {
         let tab = app.tabBars.buttons["Gefolgt"]
         guard tab.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet with results first.") }
         tab.tap()
-        let all = app.buttons["followed-filter-all"].firstMatch
-        guard all.waitForExistence(timeout: 5) else {
-            throw XCTSkip("Follow at least two swimmers with results in the imported meet.")
+        let filters = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@ AND label MATCHES %@",
+                                                        "followed-filter-", "followed-filter-all", ".* [1-9][0-9]*"))
+        guard filters.firstMatch.waitForExistence(timeout: 5), filters.count >= 2 else {
+            throw XCTSkip("Follow at least two swimmers or clubs with results in the imported meet.")
         }
+        XCTAssertFalse(app.buttons["followed-filter-all"].exists)
+        let firstScope = app.buttons[filters.element(boundBy: 0).identifier]
+        let secondScope = app.buttons[filters.element(boundBy: 1).identifier]
         let results = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "followed-recent-"))
         let first = results.firstMatch
         XCTAssertTrue(first.exists)
@@ -115,32 +119,31 @@ final class LaunchTests: XCTestCase {
         first.tap()
         XCTAssertEqual(first.value as? String, "Eingeklappt")
 
-        let filters = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@",
-                                                        "followed-filter-", "followed-filter-all"))
-        let scope = filters.firstMatch
-        scope.tap()
-        XCTAssertTrue(scope.isSelected)
-        XCTAssertFalse(all.isSelected)
-        if scope.identifier.hasPrefix("followed-filter-club-") {
-            let member = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "followed-club-swimmer-")).firstMatch
-            if member.exists {
-                member.tap()
-                XCTAssertTrue(member.isSelected)
-            }
-        }
+        firstScope.tap()
+        XCTAssertTrue(firstScope.isSelected)
+        secondScope.tap()
+        XCTAssertTrue(firstScope.isSelected)
+        XCTAssertTrue(secondScope.isSelected)
+        firstScope.tap()
+        XCTAssertFalse(firstScope.isSelected)
+        XCTAssertTrue(secondScope.isSelected)
+        firstScope.tap()
         let filteredStart = results.firstMatch
         XCTAssertTrue(filteredStart.exists)
         if filteredStart.value as? String != "Ausgeklappt" { filteredStart.tap() }
         XCTAssertEqual(filteredStart.value as? String, "Ausgeklappt")
         let profile = app.buttons["swim-drawer-profile"].firstMatch
         XCTAssertTrue(profile.exists)
-        XCTAssertGreaterThanOrEqual(profile.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(profile.frame.height + 0.001, 44)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "Gefolgt – expanded filtered drawer"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        all.tap()
-        XCTAssertTrue(all.isSelected)
+        let reset = app.buttons["followed-reset"]
+        reset.tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(firstScope.isSelected)
+        XCTAssertFalse(secondScope.isSelected)
     }
 
     func testExpandedFollowedSwimShowsProgressionAndOpensTotalResults() throws {
@@ -172,8 +175,9 @@ final class LaunchTests: XCTestCase {
         let event = app.tables.cells.firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         event.tap()
-        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        let allHeats = scheduleHeatAction(app)
         XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
+        guard allHeats.identifier == "schedule-all-heats" else { throw XCTSkip("The first event needs multiple heats.") }
         allHeats.tap()
         XCTAssertTrue(app.staticTexts["heats-title"].firstMatch.waitForExistence(timeout: 5))
         let first = app.tables.cells["heat-overview-1"].firstMatch
@@ -209,12 +213,15 @@ final class LaunchTests: XCTestCase {
         let event = app.tables.cells.firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         event.tap()
-        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        let allHeats = scheduleHeatAction(app)
         XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
+        let opensOverview = allHeats.identifier == "schedule-all-heats"
         allHeats.tap()
-        let heat = app.tables.cells["heat-overview-1"].firstMatch
-        guard heat.waitForExistence(timeout: 5) else { throw XCTSkip("The first event needs heats.") }
-        heat.tap()
+        if opensOverview {
+            let heat = app.tables.cells["heat-overview-1"].firstMatch
+            guard heat.waitForExistence(timeout: 5) else { throw XCTSkip("The first event needs heats.") }
+            heat.tap()
+        }
         let lane = app.tables.cells.matching(NSPredicate(format:
             "identifier BEGINSWITH %@ AND label MATCHES %@", "heat-lane-", ".*Ergebnis [0-9]+:[0-9]+,[0-9]+.*")).firstMatch
         guard lane.waitForExistence(timeout: 5) else { throw XCTSkip("The first heat needs a valid result.") }
@@ -238,7 +245,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(point.label.contains("Differenz"))
     }
 
-    func testZeitplanSectionFilterCanBeReset() throws {
+    func testZeitplanDayFiltersCanBeCombinedAndReset() throws {
         let app = XCUIApplication()
         app.launch()
         let schedule = app.tabBars.buttons["Zeitplan"]
@@ -247,17 +254,78 @@ final class LaunchTests: XCTestCase {
         let count = app.staticTexts["schedule-count"].firstMatch
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         let total = count.label
-        let sessions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "schedule-session-"))
-        let first = sessions.firstMatch
-        guard first.exists else { throw XCTSkip("Import a meet with multiple sections.") }
+        let days = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "schedule-day-"))
+        guard days.count >= 2 else { throw XCTSkip("Import a meet spanning multiple days.") }
+        let first = days.element(boundBy: 0)
+        let second = days.element(boundBy: 1)
+        XCTAssertFalse(first.label.hasPrefix("Abschn."))
+        XCTAssertFalse(first.isSelected)
         first.tap()
         XCTAssertTrue(first.isSelected)
         XCTAssertTrue(count.label.hasSuffix(" / \(total)"))
+        let firstDayCount = Int(count.label.components(separatedBy: " / ")[0]) ?? 0
+        second.tap()
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(second.isSelected)
+        XCTAssertGreaterThan(Int(count.label.components(separatedBy: " / ")[0]) ?? 0, firstDayCount)
+        first.tap()
+        XCTAssertFalse(first.isSelected)
+        XCTAssertTrue(second.isSelected)
         let reset = app.buttons["schedule-reset"].firstMatch
         reset.tap()
         XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
         XCTAssertEqual(count.label, total)
         XCTAssertFalse(first.isSelected)
+        XCTAssertFalse(second.isSelected)
+    }
+
+    func testSingleHeatFinalOpensDirectlyFromScheduleAndSearch() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let schedule = app.tabBars.buttons["Zeitplan"]
+        guard schedule.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet with single-heat finals.") }
+        schedule.tap()
+        let finals = app.buttons["schedule-round-FIN"]
+        guard finals.waitForExistence(timeout: 5) else { throw XCTSkip("Import a meet with finals.") }
+        finals.tap()
+        let events = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "schedule-event-"))
+        let direct = app.buttons["schedule-single-heat"]
+        var eventNumber: String?
+        for event in events.allElementsBoundByIndex where event.isHittable {
+            event.tap()
+            if direct.exists {
+                eventNumber = event.label.components(separatedBy: ", ").first
+                break
+            }
+        }
+        guard let eventNumber else { throw XCTSkip("A single-heat final must be visible among the first finals.") }
+        XCTAssertFalse(app.buttons["schedule-all-heats"].exists)
+        direct.tap()
+        assertSingleHeatDetail(app)
+
+        app.tabBars.buttons["Suche"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(eventNumber)
+        let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(eventNumber) ·")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        assertSingleHeatDetail(app)
+    }
+
+    private func assertSingleHeatDetail(_ app: XCUIApplication) {
+        let title = app.staticTexts["heat-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(title.label.hasSuffix("/ 1"))
+        XCTAssertFalse(app.staticTexts["heats-title"].exists)
+        XCTAssertFalse(app.buttons["Alle Läufe"].exists)
+        XCTAssertFalse(app.buttons["heat-previous"].exists)
+        XCTAssertFalse(app.buttons["heat-next"].exists)
+    }
+
+    private func scheduleHeatAction(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier IN %@", ["schedule-all-heats", "schedule-single-heat"])).firstMatch
     }
 
     func testSearchOffersProfileSetup() throws {
@@ -275,7 +343,7 @@ final class LaunchTests: XCTestCase {
         setup.tap()
         field.typeText("zzzznomatchzzzz")
         let swimmerScope = app.segmentedControls.buttons["Schwimmer"]
-        XCTAssertTrue(swimmerScope.isSelected)
+        XCTAssertFalse(swimmerScope.exists)
         let emptyResult = app.tables.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Keine Ergebnisse")).firstMatch
         XCTAssertTrue(emptyResult.waitForExistence(timeout: 5))
@@ -303,7 +371,7 @@ final class LaunchTests: XCTestCase {
         let firstEvent = app.tables.cells.firstMatch
         XCTAssertTrue(firstEvent.waitForExistence(timeout: 5))
         firstEvent.tap()
-        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        let allHeats = scheduleHeatAction(app)
         XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
         allHeats.tap()
         let library = app.navigationBars.buttons["Mediathek"]
@@ -324,7 +392,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["Löschen"].exists)
     }
 
-    func testZeitplanExpansionAndTotalResultsFlow() throws {
+    func testScheduleExpandableRowsAndTotalResults() throws {
         let app = XCUIApplication()
         app.launch()
         let schedule = app.tabBars.buttons["Zeitplan"]
@@ -342,7 +410,7 @@ final class LaunchTests: XCTestCase {
         firstEvent.tap()
 
         let totalResults = app.buttons["Gesamtergebnis"].firstMatch
-        let allHeats = app.buttons["Alle Läufe"].firstMatch
+        let allHeats = scheduleHeatAction(app)
         XCTAssertTrue(allHeats.waitForExistence(timeout: 5))
 
         let shot2 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

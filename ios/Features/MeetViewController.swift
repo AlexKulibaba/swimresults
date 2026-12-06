@@ -159,7 +159,7 @@ final class MeetTabBarController: UITabBarController, UINavigationControllerDele
   }
 }
 
-private final class MeetViewController: UITableViewController, UISearchResultsUpdating, UISearchBarDelegate {
+private final class MeetViewController: UITableViewController, UISearchResultsUpdating {
   private let engine: MeetEngine
   let section: MeetTab
   private weak var tabs: MeetTabBarController?
@@ -225,7 +225,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       tableView.estimatedSectionHeaderHeight = 38
       schedulePage.onFilter = { [weak self] in self?.reloadRows() }
       schedulePage.onEvent = { [weak self] id in self?.showHeats(id) }
-      schedulePage.onPreviewEvent = { [weak self] id in self?.heatsController(id) }
+      schedulePage.onPreviewEvent = { [weak self] id in self?.eventController(id) }
       schedulePage.onTotalResults = { [weak self] id in self?.showTotalResults(id) }
       schedulePage.onPreviewTotalResults = { [weak self] id in self?.totalResultsController(id) }
       schedulePage.onHeat = { [weak self] event, heat in self?.showHeat(event, heat) }
@@ -273,9 +273,6 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       search.obscuresBackgroundDuringPresentation = false
       search.hidesNavigationBarDuringPresentation = false
       search.searchBar.placeholder = "Schwimmer, Vereine, Wettkämpfe"
-      search.searchBar.scopeButtonTitles = MeetSearchPage.Scope.allCases.map(\.title)
-      search.searchBar.showsScopeBar = true
-      search.searchBar.delegate = self
     }
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       title: "Mediathek", primaryAction: UIAction { [weak self] _ in
@@ -348,7 +345,6 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     if tableView.tableHeaderView !== headerStack { tableView.tableHeaderView = headerStack }
   }
   func updateSearchResults(for searchController: UISearchController) { reloadRows() }
-  func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) { reloadRows() }
   private func reloadRows() {
     switch section {
     case .myStarts:
@@ -376,7 +372,6 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
 
   private func searchGroups() -> [MeetSearchPage.Group] {
     let query = (search.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let scope = MeetSearchPage.Scope(rawValue: search.searchBar.selectedScopeButtonIndex) ?? .all
     var groups: [MeetSearchPage.Group] = []
     func add(_ title: String, _ items: [MeetSearchPage.Item]) {
       if !items.isEmpty { groups.append(.init(title: title, items: items)) }
@@ -385,7 +380,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       var suggestions: [MeetSearchPage.Item] = [
         .init(title: "Wettkampf durchsuchen", detail: "Suche nach einem Namen, einer Strecke oder einer WK-Nummer."),
       ]
-      if (scope == .all || scope == .swimmers), !engine.meet.swimmers.isEmpty {
+      if !engine.meet.swimmers.isEmpty {
         let swimmer = defaults.string(forKey: "me").flatMap { engine.query("findSwimmer", [$0]) as? Fields }
         if swimmer == nil {
           suggestions.append(.init(title: "Mein Profil festlegen",
@@ -395,7 +390,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       }
       add("Suche", suggestions)
     }
-    if !query.isEmpty && (scope == .all || scope == .swimmers) {
+    if !query.isEmpty {
       let followed = Set(follows("swimmers"))
       let mine = defaults.string(forKey: "me")
       let swimmers = engine.query("searchSwimmers", [query]) as? [Fields] ?? []
@@ -417,7 +412,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
         return item
       })
     }
-    if scope == .all || scope == .clubs {
+    do {
       let followed = Set(follows("clubs"))
       let matches = engine.query("searchClubs", [query]) as? [Fields] ?? []
       let clubs = query.isEmpty ? Array(matches.sorted {
@@ -432,7 +427,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
           open: { [weak self] in self?.showClub(name) }, preview: { [weak self] in self?.clubController(name) })
       })
     }
-    if !query.isEmpty && (scope == .all || scope == .events) {
+    if !query.isEmpty {
       let events = engine.query("searchEvents", [query]) as? [Fields] ?? []
       add("Wettkämpfe", events.compactMap { event in
         guard let id = event["id"] as? String else { return nil }
@@ -440,18 +435,17 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
         let round = event["round"] as? String ?? ""
         let detail = DisplayFormat.extractFinalLabel(eventName: name, round: round) ?? DisplayFormat.roundName(round)
         return .init(title: "WK \(event["number"] ?? "–") · \(name)", detail: detail,
-          open: { [weak self] in self?.showHeats(id) }, preview: { [weak self] in self?.heatsController(id) })
+          open: { [weak self] in self?.showHeats(id) }, preview: { [weak self] in self?.eventController(id) })
       })
     }
     if groups.isEmpty {
-      add("Suche", [.init(title: "Keine Ergebnisse", detail: "Probiere einen anderen Suchbegriff oder wähle einen anderen Bereich.")])
+      add("Suche", [.init(title: "Keine Ergebnisse", detail: "Probiere einen anderen Suchbegriff.")])
     }
     return groups
   }
 
   private func beginProfileSearch() {
     search.isActive = true
-    search.searchBar.selectedScopeButtonIndex = MeetSearchPage.Scope.swimmers.rawValue
     search.searchBar.searchTextField.becomeFirstResponder()
     reloadRows()
   }
@@ -653,7 +647,11 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     return controller
   }
 
-  private func heatsController(_ id: String) -> HeatsOverviewController {
+  private func eventController(_ id: String) -> UIViewController {
+    if let event = engine.meet.events.first(where: { $0.id == id }),
+       event.heats.count == 1, let heat = event.heats.first {
+      return heatController(id, heat.id)
+    }
     let vc = HeatsOverviewController(load: { [weak self] in
       guard let self else { return nil }
       return engine.query("eventHeats", [id, tabs?.replayDate == nil, clock]) as? Fields
@@ -664,7 +662,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   }
   private func showHeats(_ id: String, replacing current: UIViewController? = nil) {
     guard let navigationController else { return }
-    let vc = heatsController(id)
+    let vc = eventController(id)
     if let current, navigationController.topViewController === current {
       navigationController.setViewControllers(Array(navigationController.viewControllers.dropLast()) + [vc], animated: !UIAccessibility.isReduceMotionEnabled)
     } else {

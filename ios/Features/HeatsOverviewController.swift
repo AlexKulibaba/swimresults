@@ -104,9 +104,14 @@ final class HeatsOverviewController: UITableViewController {
         followedOnly.toggle()
         refresh(force: true)
       }
-      let chipRow = DS.stack([chip, UIView()], horizontal: true, spacing: 6)
-      chipRow.alignment = .center
-      header.addArrangedSubview(chipRow)
+      var chips = [chip]
+      if followedOnly {
+        chips.insert(DS.filterResetChip(traits: traitCollection, identifier: "heats-reset") { [weak self] in
+          self?.followedOnly = false
+          self?.refresh(force: true)
+        }, at: 0)
+      }
+      header.addArrangedSubview(DS.rail(chips, identifier: "heats-filters", minHeight: 28))
     }
     if heats.isEmpty {
       header.addArrangedSubview(DS.label(data == nil ? "Wettkampf nicht gefunden."
