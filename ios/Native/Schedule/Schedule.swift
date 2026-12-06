@@ -129,7 +129,7 @@ func scheduleQuery(_ m: Meet, _ name: String, _ args: [Any]) -> Any? {
     var home = Projection()
     if let me {
       home["me"] =
-        ["swimmer": fields(me), "swims": starts(m, me, clock, includePerson: true)] as Projection
+        ["swimmer": fields(me), "swims": starts(m, me, clock, includePerson: true, currentTiming: currentTiming)] as Projection
     }
     let others = m.swimmers.filter {
       $0.id != me?.id && (keys.contains(swimmerKey($0)) || !clubs.isDisjoint(with: $0.clubs))
@@ -137,7 +137,7 @@ func scheduleQuery(_ m: Meet, _ name: String, _ args: [Any]) -> Any? {
     let followed = sortedStarts(
       m,
       others.flatMap { s in
-        starts(m, s, clock, includePerson: true).filter {
+        starts(m, s, clock, includePerson: true, currentTiming: currentTiming).filter {
           keys.contains(swimmerKey(s)) || clubs.contains($0["club"] as? String ?? "")
         }
       })

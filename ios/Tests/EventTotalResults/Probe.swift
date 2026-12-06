@@ -60,6 +60,8 @@ import Foundation
     let partial = query(event, "09:06")
     let partialRows = rows(partial)
     precondition(meta(partial)["isOver"] as? Bool == false && meta(partial)["awardsMedals"] as? Bool == false)
+    precondition(groups(partial).compactMap { $0["name"] as? String } == ["Offen", "U23-Wertung", "Jahrgang 2009"],
+                 "The unfinished heat must not add its entrant's birth year")
     precondition(partialRows.count == 3 && partialRows.allSatisfy {
       ($0["heatId"] as? String == "h1") && places($0).isEmpty && ($0["isProvisional"] as? Bool == true)
     })
@@ -121,6 +123,18 @@ import Foundation
     finalSwim.heatId = final.heats[0].id
     finalSwim.lane = 4
     qualificationMeet.swims.append(finalSwim)
+    func expectHiddenTotalResults(_ event: MeetEvent, _ clock: String, in snapshot: Meet) {
+      let result = query(event, clock, in: snapshot)
+      precondition(rows(result).isEmpty && groups(result).compactMap { $0["name"] as? String } == ["Offen"])
+      precondition(meta(result)["isOver"] as? Bool == false && meta(result)["awardsMedals"] as? Bool == false)
+    }
+    expectHiddenTotalResults(final, "08:59", in: qualificationMeet)
+    expectHiddenTotalResults(final, "09:10", in: qualificationMeet) // Prelim complete, but final still unstarted.
+    var earlyFinal = qualificationMeet
+    earlyFinal.events[2].heats[0].daytime = "08:50"
+    precondition(sessionHeatStates(earlyFinal, 1, day + "08:59", currentTiming: false)["final-heat"] == "finished")
+    expectHiddenTotalResults(final, "08:59", in: earlyFinal) // Final's clock must not bypass qualification.
+    precondition(rows(query(final, "09:16", in: qualificationMeet)).count == 1)
     func finalStart(_ clock: String, replaySafe: Bool = true) -> Projection {
       let args: [Any] = replaySafe ? ["s1", day + clock, false] : ["s1", day + clock]
       let profile = scheduleQuery(qualificationMeet, "swimmerSchedule", args) as! Projection
@@ -138,6 +152,127 @@ import Foundation
     let confirmed = finalStart("09:10")
     precondition(confirmed["ifQualified"] as? Bool == false && confirmed["heatId"] as? String == "final-heat")
     precondition(confirmed["lane"] as? Int == 4 && confirmed["swimTime"] == nil)
+
+    func progression(_ start: Projection) -> [Projection] { start["progression"] as! [Projection] }
+    func linked(_ clock: String, in snapshot: Meet? = nil) -> [Projection] {
+      let rows = starts(snapshot ?? qualificationMeet, swimmers[0], day + clock, includePerson: false, currentTiming: false)
+      return progression(rows.first { $0["eventId"] as? String == prelim.id }!)
+    }
+    func hasNoResult(_ row: Projection) -> Bool {
+      row["swimTime"] == nil && row["status"] == nil && places(row).isEmpty && row["awardsMedals"] as? Bool == false
+    }
+    precondition(profileStart(["s3", replayClock])["progression"] == nil, "Legacy projection shape is unchanged")
+    precondition(hasNoResult(progression(runningStart)[0]))
+    precondition(hasNoResult(progression(profileStart(["s4", replayClock, false]))[0]), "Do not leak future DQ")
+    let withdrawal = progression(profileStart(["s6", replayClock, false]))[0]
+    precondition(withdrawal["status"] as? String == "WDR" && withdrawal["swimTime"] == nil && places(withdrawal).isEmpty)
+    let beforePrelim = linked("08:59")
+    precondition(beforePrelim.count == 2 && beforePrelim.allSatisfy(hasNoResult))
+    let disqualifiedPrelim = starts(qualificationMeet, swimmers[3], replayClock, includePerson: false, currentTiming: false)
+    precondition(progression(disqualifiedPrelim[0]).count == 2 && hasNoResult(progression(disqualifiedPrelim[0])[0]),
+                 "An unpublished DQ must not remove the possible final")
+    let partialProgression = linked("09:06")
+    precondition(partialProgression[0]["swimTime"] as? Int == 6512 && places(partialProgression[0]).isEmpty)
+    let possibleRound = partialProgression[1]
+    precondition(possibleRound["eventId"] as? String == final.id && possibleRound["ifQualified"] as? Bool == true)
+    precondition(hasNoResult(possibleRound) && possibleRound["heatId"] == nil && possibleRound["lane"] == nil)
+    let pendingFinal = linked("09:15")
+    precondition(pendingFinal[1]["ifQualified"] as? Bool == false && hasNoResult(pendingFinal[1]))
+    let completedProgression = linked("09:16")
+    precondition(completedProgression.compactMap { $0["round"] as? String } == ["PRE", "FIN"])
+    precondition(completedProgression.allSatisfy { $0["swimTime"] as? Int == 6512 && places($0).count == 3 })
+    precondition(completedProgression.map { $0["awardsMedals"] as? Bool } == [false, true])
+
+    var undated = qualificationMeet
+    undated.sessions[0].daytime = nil
+    for i in undated.events.indices {
+      undated.events[i].daytime = nil
+      for j in undated.events[i].heats.indices { undated.events[i].heats[j].daytime = nil }
+    }
+    let afterMidnight = day + "00:01"
+    for heat in undated.events.flatMap(\.heats) {
+      precondition(sessionHeatStates(undated, 1, afterMidnight, currentTiming: false)[heat.id] == "scheduled")
+      precondition(sessionHeatStates(undated, 1, afterMidnight, currentTiming: true)[heat.id] == "finished")
+      precondition(sessionHeatStates(undated, 1, afterMidnight)[heat.id] == "finished")
+    }
+    expectHiddenTotalResults(prelim, "00:01", in: undated)
+    expectHiddenTotalResults(final, "00:01", in: undated)
+    let undatedResults = query(final, "00:01", live: true, in: undated)
+    precondition(rows(undatedResults).count == 1 && places(rows(undatedResults)[0]).count == 3)
+    precondition(meta(undatedResults)["awardsMedals"] as? Bool == true)
+    let undatedStarts = starts(undated, swimmers[0], afterMidnight, includePerson: false, currentTiming: false)
+    precondition(undatedStarts.count == 2 && undatedStarts.allSatisfy(hasNoResult))
+    precondition(undatedStarts[1]["ifQualified"] as? Bool == true && undatedStarts[1]["lane"] == nil)
+
+    var semi = prelim
+    semi.id = "semi"
+    semi.order = nextEvent.order
+    semi.round = "SEM"
+    semi.heats = nextEvent.heats
+    var semiSwim = finalSwim
+    semiSwim.eventId = semi.id
+    semiSwim.heatId = semi.heats[0].id
+    var semiMeet = qualificationMeet
+    semiMeet.events = [prelim, semi, final, relay]
+    semiMeet.swims.append(semiSwim)
+    var otherDiscipline = semiSwim
+    otherDiscipline.eventId = relay.id
+    semiMeet.swims.append(otherDiscipline)
+    precondition(linked("09:06", in: semiMeet).compactMap { $0["round"] as? String } == ["PRE", "FIN"])
+    let pendingSemi = linked("09:11", in: semiMeet)
+    precondition(pendingSemi.compactMap { $0["round"] as? String } == ["PRE", "SEM"] && hasNoResult(pendingSemi[1]))
+    precondition(linked("09:16", in: semiMeet).compactMap { $0["round"] as? String } == ["PRE", "SEM", "FIN"])
+    for (prerequisite, target) in [(prelim, semi), (semi, final)] {
+      var missingPrerequisiteTime = semiMeet
+      missingPrerequisiteTime.sessions[0].daytime = nil
+      let prerequisiteIndex = missingPrerequisiteTime.events.firstIndex { $0.id == prerequisite.id }!
+      for i in missingPrerequisiteTime.events[prerequisiteIndex].heats.indices {
+        missingPrerequisiteTime.events[prerequisiteIndex].heats[i].daytime = nil
+      }
+      let states = sessionHeatStates(missingPrerequisiteTime, 1, day + "09:20", currentTiming: false)
+      precondition(prerequisite.heats.allSatisfy { states[$0.id] == "scheduled" })
+      precondition(states[target.heats[0].id] == "finished")
+      expectHiddenTotalResults(target, "09:20", in: missingPrerequisiteTime)
+      precondition(rows(query(target, "09:20", in: semiMeet)).count == 1)
+    }
+
+    func repeatStart(_ original: MeetEvent, id: String, order: Int, time: String,
+                     round: String, entry: Int) -> (MeetEvent, SwimRecord) {
+      var event = original
+      event.id = id
+      event.number = order
+      event.order = order
+      event.round = round
+      event.heats = [Heat(id: id + "-heat", number: 1, daytime: time)]
+      var record = finalSwim
+      record.eventId = id
+      record.heatId = event.heats[0].id
+      record.entryTime = entry
+      return (event, record)
+    }
+    let timed = repeatStart(event, id: "timed", order: 4, time: "09:20", round: "TIM", entry: 6300)
+    let secondPrelim = repeatStart(prelim, id: "second-prelim", order: 5, time: "09:25", round: "PRE", entry: 6400)
+    let secondFinal = repeatStart(final, id: "second-final", order: 6, time: "09:30", round: "FIN", entry: 6500)
+    var repeatedCycles = semiMeet
+    for (event, record) in [timed, secondPrelim, secondFinal] {
+      repeatedCycles.events.append(event)
+      repeatedCycles.swims.append(record)
+    }
+    let cycles = starts(repeatedCycles, swimmers[0], day + "09:31", includePerson: false, currentTiming: false)
+    for (ids, entry) in [([prelim.id, semi.id, final.id], 6600), ([timed.0.id], 6300),
+                         ([secondPrelim.0.id, secondFinal.0.id], 6400)] {
+      for id in ids {
+        let comparison = progression(cycles.first { $0["eventId"] as? String == id }!)
+        precondition(comparison.compactMap { $0["eventId"] as? String } == ids, "Same-discipline cycles must stay separate")
+        precondition(comparison[0]["entryTime"] as? Int == entry, "Each cycle must use its own entry baseline")
+      }
+    }
+
+    let following = ["swimmers": [swimmerKey(swimmers[0])]]
+    let home = scheduleQuery(qualificationMeet, "homePage", [following, replayClock, false]) as! Projection
+    let followed = home["followed"] as! Projection
+    let recent = followed["recent"] as! [Projection]
+    precondition(recent.count == 1 && progression(recent[0])[1]["ifQualified"] as? Bool == true)
 
     let complete = query(event, "09:10")
     precondition(meta(complete)["isOver"] as? Bool == true && meta(complete)["awardsMedals"] as? Bool == true)
@@ -193,6 +328,6 @@ import Foundation
     precondition(mixedTeams.compactMap { $0["id"] as? String } == ["faster", "team"])
     precondition(mixedTeams.compactMap { $0["rank"] as? Int } == [1, 2])
     precondition(mixedTeams.allSatisfy { $0["isOfficialRank"] as? Bool == false })
-    print("Event total results: replay, partial/official ranking, groups, statuses, drill-down and relay passed")
+    print("Event total results: replay-safe start progression, partial/official ranking, groups, statuses, drill-down and relay passed")
   }
 }

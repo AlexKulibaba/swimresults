@@ -13,12 +13,18 @@ func sessionHeatStates(_ m: Meet, _ number: Int, _ clock: String,
     $0.order == $1.order ? $0.number < $1.number : $0.order < $1.order
   }
   let flat = es.flatMap { e in
-    sortedHeats(e).map { ($0, timeKey(s.date, $0.daytime ?? e.daytime ?? s.daytime)) }
+    sortedHeats(e).map { heat -> (Heat, String?) in
+      let daytime = heat.daytime ?? e.daytime ?? s.daytime
+      return (heat, currentTiming == false && daytime == nil ? nil : timeKey(s.date, daytime))
+    }
   }
   var out = [String: String]()
   for i in flat.indices {
-    let start = flat[i].1
-    let next = flat.dropFirst(i + 1).first { $0.1 > start }?.1
+    guard let start = flat[i].1 else {
+      out[flat[i].0.id] = "scheduled"
+      continue
+    }
+    let next = flat.dropFirst(i + 1).first { $0.1.map { $0 > start } == true }?.1
     // Current timing can finish a heat ahead of the scheduled next start. Replay cannot
     // use publication as historical evidence: a snapshot has no publication timestamps.
     out[flat[i].0.id] =
@@ -219,9 +225,13 @@ private func eventTotalResults(_ m: Meet, _ id: String, _ clock: String,
         let session = m.sessions.first(where: { $0.number == event.session }) else { return nil }
   let heats = sortedHeats(event)
   let heatStates = sessionHeatStates(m, session.number, clock, currentTiming: usePublished)
-  let finished = Dictionary(heats.filter { heatStates[$0.id] == "finished" }.map { ($0.id, $0) },
+  let canRevealResults = usePublished || roundPrerequisitesAreFinished(m, event) { prerequisite in
+    !prerequisite.heats.isEmpty
+      && eventResultVisibility(m, prerequisite, heatID: nil, clock: clock, currentTiming: false).eventOver
+  }
+  let finished = Dictionary(heats.filter { canRevealResults && heatStates[$0.id] == "finished" }.map { ($0.id, $0) },
                             uniquingKeysWith: { first, _ in first })
-  let over = finished.count == heats.count && eventIsOver(m, event, clock)
+  let over = canRevealResults && finished.count == heats.count && eventIsOver(m, event, clock)
   let swimmerByID = Dictionary(m.swimmers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
   let isRelay = event.relayCount != nil
   func result(_ heatID: String?, _ club: String, _ lane: Int?, _ entry: Int?, _ time: Int?,
@@ -263,8 +273,10 @@ private func eventTotalResults(_ m: Meet, _ id: String, _ clock: String,
   let published = Set(rows.flatMap { $0["groupKeys"] as? [String] ?? [] })
     .filter { !EventResultRanking.isOpen($0) }
   let classifiedYears = Set(published.compactMap(EventResultRanking.birthYear))
-  let entrantYears = Set(individualSwims.compactMap { swimmerByID[$0.swimmerId]?.jahrgang })
-  let synthesized = entrantYears.subtracting(classifiedYears).map { "Jahrgang \($0)" }
+  let visibleYears = usePublished
+    ? individualSwims.compactMap { swimmerByID[$0.swimmerId]?.jahrgang }
+    : rows.compactMap { ($0["swimmer"] as? Projection)?["jahrgang"] as? Int }
+  let synthesized = Set(visibleYears).subtracting(classifiedYears).map { "Jahrgang \($0)" }
   let ordered = published.union(synthesized).sorted { a, b in
     switch (EventResultRanking.birthYear(a), EventResultRanking.birthYear(b)) {
     case let (x?, y?) where x != y: return x > y

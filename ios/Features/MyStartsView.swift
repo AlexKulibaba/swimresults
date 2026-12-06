@@ -1,6 +1,6 @@
 import UIKit
 
-/// Shared start cards for Meine Starts and Gefolgt, driven by native schedule projections.
+/// Shared start cards for Meine Starts, Gefolgt and profiles, driven by native schedule projections.
 final class MeetStartsView: UIStackView {
   var onSearch: (() -> Void)?
   var onProfile: ((Projection) -> Void)?
@@ -10,6 +10,8 @@ final class MeetStartsView: UIStackView {
   var onPreviewSwimmer: ((Projection) -> UIViewController?)?
   var onPreviewClub: ((String) -> UIViewController?)?
   var onShare: ((String, UIView) -> Void)?
+  var onEvent: ((String) -> Void)?
+  var onTotalResults: ((String) -> Void)?
   var onHeat: ((String, String) -> Void)?
   var onSwim: ((String, String) -> Void)?
   var onResize: (() -> Void)?
@@ -379,7 +381,7 @@ final class MeetStartsView: UIStackView {
           cap = badge(swim, now: now)
         }
         return row(swim, badge: cap, swimmerID: id, showClub: false,
-                   profile: showNames ? person : nil, showEntryRank: direct.contains(id), feed: feed)
+                   showSwimmerName: showNames, profileTarget: person, showEntryRank: direct.contains(id), feed: feed)
       }
     }
 
@@ -691,7 +693,7 @@ final class MeetStartsView: UIStackView {
           cap = badge(swim, now: now)
         }
         return row(swim, badge: cap, swimmerID: id, showClub: false,
-                   profile: showNames ? person : nil, showEntryRank: false, feed: feed)
+                   showSwimmerName: showNames, profileTarget: person, showEntryRank: false, feed: feed)
       }
     }
 
@@ -819,8 +821,8 @@ final class MeetStartsView: UIStackView {
     }
     let next = swim["phase"] as? String == "next"
     let fill: UIColor = next ? DS.Color.accent.softFill : .clear
-    let start = "\(swim["date"] ?? "")T\(swim["time"] as? String ?? "00:00")"
-    guard let now, let date = Self.clockFormat.date(from: start) else {
+    guard let now, let time = swim["time"] as? String,
+          let date = Self.clockFormat.date(from: "\(swim["date"] ?? "")T\(time)") else {
       return Badge(value: "–", unit: "Offen", color: .secondaryLabel, fill: fill)
     }
     let minutes = Int(date.timeIntervalSince(now) / 60)
@@ -833,7 +835,8 @@ final class MeetStartsView: UIStackView {
   }
 
   private func row(_ swim: Projection, badge: Badge?, swimmerID: String, showClub: Bool,
-                   profile: Projection? = nil, showEntryRank: Bool = true, feed: String? = nil) -> UIView {
+                   showSwimmerName: Bool = false, profileTarget: Projection? = nil,
+                   showEntryRank: Bool = true, feed: String? = nil) -> UIView {
     let next = swim["phase"] as? String == "next"
     let possible = swim["ifQualified"] as? Bool == true
     let final = swim["round"] as? String == "FIN"
@@ -894,14 +897,15 @@ final class MeetStartsView: UIStackView {
     ])
 
     var lines: [UIView] = []
-    if let profile {
+    let displayedSwimmer = showSwimmerName ? swim["swimmer"] as? Projection : nil
+    if let displayedSwimmer {
       let personText = NSMutableAttributedString(
-        string: nameOf(profile),
+        string: nameOf(displayedSwimmer),
         attributes: [
           .font: scaledFont(size: 12.5, weight: .semibold, style: .caption1),
           .foregroundColor: UIColor.secondaryLabel,
         ])
-      if let jg = profile["jahrgang"] as? Int {
+      if let jg = displayedSwimmer["jahrgang"] as? Int {
         personText.append(NSAttributedString(
           string: ", \(jg)",
           attributes: [
@@ -984,9 +988,8 @@ final class MeetStartsView: UIStackView {
     let content = stack(badge == nil ? [center] : [cap, center], axis: .horizontal)
     let trigger = UIButton(type: .custom)
     trigger.accessibilityIdentifier = feed.map { "followed-\($0)-\(swimmerID)-\(event)" } ?? "my-start-\(event)"
-    let subtitle = "\(startTime(swim)) · \(heatLane)"
-    let titleA11y = profile.map { "\(nameOf($0)) · \(displayEvent)" } ?? displayEvent
-    trigger.accessibilityLabel = [titleA11y, eventNumber, roundText, subtitle,
+    trigger.accessibilityLabel = [displayedSwimmer.map(nameOf), displayEvent, eventNumber, roundText,
+                                  startTime(swim), heatLane,
                                   badge.map { "\($0.value) \($0.unit)" }, times.accessibilityLabel]
       .compactMap { $0 }.joined(separator: ", ")
     trigger.addSubview(content)
@@ -999,18 +1002,26 @@ final class MeetStartsView: UIStackView {
       content.bottomAnchor.constraint(equalTo: trigger.bottomAnchor),
     ])
     let group = stack([trigger])
-    let body = details(swim, swimmerID: swimmerID, showClub: showClub, profile: profile,
-                       showEntryRank: showEntryRank, inset: badge != nil)
+    let body = details(swim, swimmerID: swimmerID, showClub: showClub, profileTarget: profileTarget,
+                       showEntryRank: showEntryRank)
     let id = feed.map { "\($0):\(swimmerID):\(key(swim))" } ?? key(swim)
     rows[id] = (trigger, group, body)
     setExpanded(id, expanded == id)
     trigger.addAction(UIAction { [weak self] _ in
       guard let self else { return }
       let previous = expanded
-      if let previous { setExpanded(previous, false) }
-      expanded = previous == id ? nil : id
-      if expanded != nil { setExpanded(id, true) }
-      onResize?()
+      let resize = {
+        if let previous { self.setExpanded(previous, false) }
+        self.expanded = previous == id ? nil : id
+        if self.expanded != nil { self.setExpanded(id, true) }
+        self.onResize?()
+        self.superview?.layoutIfNeeded()
+      }
+      if UIAccessibility.isReduceMotionEnabled {
+        resize()
+      } else {
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: resize)
+      }
     }, for: .touchUpInside)
     return group
   }
@@ -1064,71 +1075,193 @@ final class MeetStartsView: UIStackView {
     return group
   }
 
-  private func details(_ swim: Projection, swimmerID: String, showClub: Bool, profile: Projection?,
-                       showEntryRank: Bool, inset: Bool) -> UIView {
-    var fields = [("Abschnitt", "Abschnitt \(swim["session"] ?? "–")"), ("Meldezeit", swimTime(swim["entryTime"]))]
-    if let est = swim["qualificationEstimate"] as? Projection {
-      let seed = (est["seedRank"] as? Int).map { "\($0) / \(est["cutoffRank"] ?? "–")" } ?? "–"
-      fields.append(("Seed (Vorlauf)", seed))
-      if let cutoff = cutoffTime(swim) { fields.append(("Ca. Quali-Zeit", cutoff)) }
-    }
-    if swim["ifQualified"] as? Bool != true {
-      fields.append(("Lauf", (swim["heat"] as? Int).map { "\($0) / \(swim["heatCount"] ?? "–")" } ?? "–"))
-      fields.append(("Bahn", "\(swim["lane"] ?? "–")"))
-    }
-    if showClub { fields.append(("Verein", swim["club"] as? String ?? "–")) }
+  private func details(_ swim: Projection, swimmerID: String, showClub: Bool, profileTarget: Projection?,
+                       showEntryRank: Bool) -> UIView {
     let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-    let columns = large ? 1 : 2
-    var content: [UIView] = stride(from: 0, to: fields.count, by: columns).map { index in
-      var cells: [UIView] = fields.dropFirst(index).prefix(columns).map { label, value in
-        stack([text(label.uppercased(), size: 10, weight: .bold, style: .caption2, color: .secondaryLabel),
-               text(value, size: 13, weight: .semibold, style: .subheadline)], spacing: 2)
-      }
-      if cells.count < columns { cells.append(UIView()) }
-      let line = stack(cells, axis: .horizontal, spacing: 8)
-      line.distribution = .fillEqually
-      return line
+    let progression = swim["progression"] as? [Projection] ?? [swim]
+    let entry = progression.first { $0["ifQualified"] as? Bool != true } ?? swim
+    let entryTime = entry["entryTime"] as? Int
+    let possible = swim["ifQualified"] as? Bool == true
+    let section = DS.label("Abschnitt \(swim["session"] ?? "–")", style: .caption1, weight: .semibold,
+                           color: DS.Color.inkSecondary, mono: true)
+    section.accessibilityIdentifier = "swim-drawer-section"
+    var metadata: [UIView] = [section]
+    if showClub, let club = swim["club"] as? String, !club.isEmpty {
+      let label = DS.label(club, style: .caption1, color: DS.Color.inkSecondary)
+      label.accessibilityLabel = "Verein \(club)"
+      metadata.append(label)
     }
-    if completed(swim), let places = swim["places"] as? [Projection], !places.isEmpty {
-      let medals = swim["awardsMedals"] as? Bool == true
-      let badges: [UIView] = places.compactMap { place in
-        guard let rank = place["place"] as? Int else { return nil }
-        return PlacementSplitBadgeView(place: rank, group: place["group"] as? String ?? "",
-                                       awardsMedals: medals, compact: false)
+    let context = stack(metadata + (large ? [] : [UIView()]), axis: large ? .vertical : .horizontal, spacing: large ? 2 : 12)
+    section.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    let table = stack([], spacing: 5)
+    var timeTrack: UIView?
+    var placeTrack: UIView?
+    func addRow(_ stage: String, identifier: String, time: String?, emphasis: Bool = false,
+                status: String? = nil, delta: (text: String, isFaster: Bool, isSlower: Bool)? = nil,
+                rank: String? = nil, rankDescription: String? = nil, places: [Projection] = [], medals: Bool = false) {
+      let stageLabel = DS.label(stage, style: .footnote, weight: emphasis ? .semibold : .medium, lines: large ? 0 : 1)
+      if !large {
+        stageLabel.adjustsFontSizeToFitWidth = true
+        stageLabel.minimumScaleFactor = 0.8
       }
-      if !badges.isEmpty {
-        let strip = stack(badges + [UIView()], axis: .horizontal, spacing: 6)
-        strip.alignment = .center
-        content.append(strip)
+      let timeViews: [UIView] = time.map {
+        let label = DS.label($0, style: .footnote, weight: emphasis ? .bold : .medium,
+                             color: emphasis ? DS.Color.inkPrimary : DS.Color.inkSecondary, mono: true, lines: large ? 0 : 1)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return [label]
+      } ?? []
+      let deltaViews = delta.map { [DS.resultDeltaBadge($0.text, favorable: $0.isFaster ? true : ($0.isSlower ? false : nil))] } ?? []
+      let timing = stack([], spacing: 2)
+      if large {
+        timing.alignment = .leading
+        for view in timeViews + deltaViews { timing.addArrangedSubview(view) }
+      } else if !timeViews.isEmpty {
+        // Put the pill before the time so all times align at the trailing edge of the column.
+        let inline = stack(deltaViews + timeViews, axis: .horizontal, spacing: 4)
+        inline.alignment = .center
+        timing.alignment = .trailing
+        timing.addArrangedSubview(inline)
+      }
+      let placement = stack([], spacing: 2)
+      placement.alignment = large ? .leading : .trailing
+      var placementDescription = rankDescription
+      if let rank {
+        let label = DS.label(rank, style: .caption1, weight: .semibold, color: DS.Color.inkSecondary, mono: true)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        placement.addArrangedSubview(label)
+      } else if let status {
+        placement.addArrangedSubview(DS.badge(status, tone: .red, mono: true))
+        placementDescription = ["DQ": "Disqualifiziert", "DNS": "Nicht angetreten", "WDR": "Abgemeldet",
+                                "DNF": "Nicht beendet"][status] ?? status
+      } else {
+        var descriptions: [String] = []
+        for place in places {
+          guard let number = place["place"] as? Int else { continue }
+          let group = place["group"] as? String ?? ""
+          placement.addArrangedSubview(PlacementSplitBadgeView(place: number, group: group, awardsMedals: medals, compact: true))
+          descriptions.append("Platz \(number) \(group)")
+        }
+        if !descriptions.isEmpty { placementDescription = descriptions.joined(separator: ", ") }
+      }
+      let row: UIStackView
+      if large {
+        row = stack([stageLabel] + (timing.arrangedSubviews.isEmpty ? [] : [timing])
+                    + (placement.arrangedSubviews.isEmpty ? [] : [placement]), spacing: 3)
+      } else {
+        row = stack([stageLabel, timing, placement], axis: .horizontal, spacing: 8)
+        row.alignment = .top
+      }
+      row.isAccessibilityElement = true
+      row.accessibilityTraits = .staticText
+      row.accessibilityIdentifier = identifier
+      row.accessibilityLabel = [stage, time, delta.map { "Zur Meldezeit \($0.text)" }, placementDescription]
+        .compactMap { $0 }.joined(separator: ", ")
+      table.addArrangedSubview(row)
+      if !large {
+        if let timeTrack { timing.widthAnchor.constraint(equalTo: timeTrack.widthAnchor).isActive = true }
+        if let placeTrack { placement.widthAnchor.constraint(equalTo: placeTrack.widthAnchor).isActive = true }
+        timeTrack = timing
+        placeTrack = placement
       }
     }
-    if showEntryRank, let entry = swim["entryRank"] as? Projection, let overall = entry["overall"] as? Projection {
-      func rank(_ group: Projection) -> String { "\(group["rank"] ?? "–"). von \(group["of"] ?? "–")" }
-      let age = (entry["jahrgang"] as? Projection).map { "\(rank($0)) im Jahrgang \($0["jahrgang"] ?? "–") · " } ?? ""
-      content.append(text("Meldeliste: \(age)\(rank(overall)) gesamt", size: 12, color: .secondaryLabel))
+
+    var rank: String?
+    var rankDescription: String?
+    if possible, let estimate = swim["qualificationEstimate"] as? Projection,
+       let seed = estimate["seedRank"] as? Int, let cutoff = estimate["cutoffRank"] as? Int {
+      rank = "Seed \(seed) / \(cutoff)"
+      rankDescription = "Meldesetzplatz \(seed), Qualifikationsgrenze \(cutoff)"
+    } else if let ranks = entry["entryRank"] as? Projection,
+              let group = (showEntryRank ? ranks["jahrgang"] as? Projection : nil) ?? ranks["overall"] as? Projection,
+              let number = group["rank"] as? Int, let count = group["of"] as? Int {
+      let year = group["jahrgang"] as? Int
+      rank = "\(year == nil ? "#" : "Jg. ")\(number) / \(count)"
+      rankDescription = "Meldeliste, Rang \(number) von \(count)" + (year.map { " im Jahrgang \($0)" } ?? " gesamt")
     }
+    addRow("Meldung", identifier: "swim-progression-entry", time: DisplayFormat.time(entryTime),
+           rank: rank, rankDescription: rankDescription)
+    for round in progression {
+      let current = key(round) == key(swim)
+      let code = status(round)
+      let result = completed(round) ? round["swimTime"] as? Int : nil
+      let delta = result.flatMap { value in entryTime.flatMap { DisplayFormat.delta(value - $0, status: code) } }
+      let time: String?
+      if let result, code == nil {
+        time = DisplayFormat.time(result)
+      } else if code != nil || round["phase"] as? String == "done" {
+        time = nil
+      } else {
+        time = round["ifQualified"] as? Bool == true ? "ca. Quali" : startTime(round)
+      }
+      addRow(roundLabel(round), identifier: "swim-progression-round-\(round["eventId"] ?? "")", time: time,
+             emphasis: current, status: code, delta: delta, places: round["places"] as? [Projection] ?? [],
+             medals: round["awardsMedals"] as? Bool == true)
+    }
+    var content: [UIView] = [context, table]
     if let event = swim["eventId"] as? String {
-      var buttons: [UIView] = []
-      if let heat = swim["heatId"] as? String {
-        buttons.append(action("Lauf \(swim["heat"] ?? "") ansehen →", accent: true) { [weak self] in
-          self?.onHeat?(event, heat)
+      var eventActions: [UIView] = []
+      // Event drill-downs can expose entrants that are not knowable for a speculative final.
+      if !possible {
+        eventActions.append(drawerAction("WK", icon: "rectangle.grid.1x2", id: "event", label: "Wettkampf öffnen") { [weak self] in
+          self?.onEvent?(event)
+        })
+        if let heat = swim["heatId"] as? String {
+          eventActions.append(drawerAction("Lauf", icon: "rectangle.split.3x1", id: "heat", label: "Lauf \(swim["heat"] ?? "") öffnen") { [weak self] in
+            self?.onHeat?(event, heat)
+          })
+        }
+        eventActions.append(drawerAction("Platzierung", icon: "list.number", id: "total-results", label: "Platzierung, Gesamtergebnis öffnen") { [weak self] in
+          self?.onTotalResults?(event)
         })
       }
-      if let profile {
-        buttons.append(action("Schwimmerprofil →") { [weak self] in self?.onProfile?(profile) })
-      }
+      var personActions: [UIView] = []
       if completed(swim) {
-        buttons.append(action("Startdetails →") { [weak self] in self?.onSwim?(swimmerID, event) })
+        personActions.append(drawerAction("Startdetails", icon: "stopwatch", id: "swim", label: "Startdetails öffnen") { [weak self] in
+          self?.onSwim?(swimmerID, event)
+        })
       }
-      if !buttons.isEmpty {
-        let actions = stack(buttons, spacing: 5)
-        actions.alignment = .leading
-        content.append(actions)
+      if let profileTarget {
+        personActions.append(drawerAction("Profil", icon: "person.crop.circle", id: "profile", label: "Profil von \(nameOf(profileTarget)) öffnen") { [weak self] in
+          self?.onProfile?(profileTarget)
+        })
       }
+      let actions = [eventActions, personActions].filter { !$0.isEmpty }.map {
+        stack($0 + (large ? [] : [UIView()]), axis: large ? .vertical : .horizontal, spacing: large ? 0 : 6)
+      }
+      if !actions.isEmpty { content.append(stack(actions)) }
     }
-    let body = stack(content, spacing: 9, padding: .init(top: 12, leading: large || !inset ? 14 : 60, bottom: 14, trailing: 14))
-    body.backgroundColor = .tertiarySystemFill
-    return body
+    let body = stack(content, spacing: 9, padding: .init(top: 8, leading: 14, bottom: 10, trailing: 14))
+    let drawer = stack([rule(), body])
+    drawer.backgroundColor = DS.Color.surfaceSubtle
+    return drawer
+  }
+
+  private func drawerAction(_ title: String, icon: String, id: String, label: String,
+                            handler: @escaping () -> Void) -> UIButton {
+    var config = UIButton.Configuration.plain()
+    config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+    config.imagePadding = 5
+    config.contentInsets = .init(top: 7, leading: 9, bottom: 7, trailing: 9)
+    config.baseForegroundColor = DS.Color.accent.ink
+    config.titleLineBreakMode = .byTruncatingTail
+    config.cornerStyle = .fixed
+    config.background.backgroundColor = DS.Color.surface
+    config.background.strokeColor = DS.Color.borderStrong
+    config.background.strokeWidth = DS.hairline(for: traitCollection)
+    config.background.cornerRadius = DS.Radius.cube
+    // Keep the visual chip at 36 pt without shrinking the actual touch target.
+    config.background.backgroundInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+    var text = AttributedString(title)
+    text.font = scaledFont(size: 13, weight: .semibold, style: .footnote)
+    config.attributedTitle = text
+    let button = UIButton(configuration: config, primaryAction: UIAction { _ in handler() })
+    button.titleLabel?.numberOfLines = 1
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    button.setContentHuggingPriority(.required, for: .horizontal)
+    button.accessibilityLabel = label
+    button.accessibilityIdentifier = "swim-drawer-\(id)"
+    return button
   }
 
   private func key(_ swim: Projection) -> String { "\(swim["eventId"] ?? ""):\(swim["ifQualified"] as? Bool == true)" }
@@ -1161,7 +1294,7 @@ final class MeetStartsView: UIStackView {
   private func rule() -> UIView {
     let view = UIView()
     view.backgroundColor = DS.Color.borderSubtle
-    view.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)).isActive = true
+    view.heightAnchor.constraint(equalToConstant: DS.hairline(for: traitCollection)).isActive = true
     return view
   }
   private func scaledFont(size: CGFloat, weight: UIFont.Weight = .regular,

@@ -213,10 +213,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       schedulePage.onFilter = { [weak self] in self?.reloadRows() }
       schedulePage.onEvent = { [weak self] id in self?.showHeats(id) }
       schedulePage.onPreviewEvent = { [weak self] id in self?.heatsController(id) }
-      schedulePage.onTotalResults = { [weak self] id in
-        guard let self else { return }
-        navigationController?.pushViewController(totalResultsController(id), animated: !UIAccessibility.isReduceMotionEnabled)
-      }
+      schedulePage.onTotalResults = { [weak self] id in self?.showTotalResults(id) }
       schedulePage.onPreviewTotalResults = { [weak self] id in self?.totalResultsController(id) }
       schedulePage.onHeat = { [weak self] event, heat in self?.showHeat(event, heat) }
       headerStack.addArrangedSubview(schedulePage.header)
@@ -245,6 +242,8 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
         share.popoverPresentationController?.sourceRect = source.bounds
         self?.present(share, animated: true)
       }
+      startsView.onEvent = { [weak self] id in self?.showHeats(id) }
+      startsView.onTotalResults = { [weak self] id in self?.showTotalResults(id) }
       startsView.onHeat = { [weak self] eventID, heatID in self?.showHeat(eventID, heatID) }
       startsView.onSwim = { [weak self] swimmerID, eventID in self?.detail(swimmerID, eventID) }
       startsView.onResize = { [weak self] in self?.sizeHeader() }
@@ -345,7 +344,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       let key = defaults.string(forKey: "me")
       let swimmer = key.flatMap { engine.query("findSwimmer", [$0]) as? Fields }
       let id = swimmer?["id"] as? String
-      let schedule = id.flatMap { engine.query("swimmerSchedule", [$0, clock]) as? Fields }
+      let schedule = id.flatMap { engine.query("swimmerSchedule", [$0, clock, tabs?.replayDate == nil]) as? Fields }
       startsView.render(profileKey: key, swimmer: swimmer, swims: schedule?["swims"] as? [Fields] ?? [], clock: clock)
       sizeHeader()
       return
@@ -480,6 +479,8 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       onOpenSwimmer: { [weak self] person in self?.showSwimmer(person) },
       onPreviewSwimmer: { [weak self] person in self?.swimmerController(person) },
       onPreviewClub: { [weak self] club in self?.clubController(club) },
+      onEvent: { [weak self] event in self?.showHeats(event) },
+      onTotalResults: { [weak self] event in self?.showTotalResults(event) },
       onHeat: { [weak self] event, heat in self?.showHeat(event, heat) },
       onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) },
       onShare: { [weak self] text, source in
@@ -522,6 +523,8 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       onOpenSwimmer: { [weak self] person in self?.showSwimmer(person) },
       onPreviewSwimmer: { [weak self] person in self?.swimmerController(person) },
       onPreviewClub: { [weak self] club in self?.clubController(club) },
+      onEvent: { [weak self] event in self?.showHeats(event) },
+      onTotalResults: { [weak self] event in self?.showTotalResults(event) },
       onHeat: { [weak self] event, heat in self?.showHeat(event, heat) },
       onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) },
       onShare: { [weak self] text, source in
@@ -550,7 +553,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     let swimmerKeys = follows("swimmers")
     let clubNames = follows("clubs")
     let home = engine.query("homePage", [
-      ["me": defaults.string(forKey: "me") as Any? ?? NSNull(), "swimmers": swimmerKeys, "clubs": clubNames], clock,
+      ["me": defaults.string(forKey: "me") as Any? ?? NSNull(), "swimmers": swimmerKeys, "clubs": clubNames], clock, tabs?.replayDate == nil,
     ]) as? Fields
     let feed = home?["followed"] as? Fields
     let swimmers = swimmerKeys.compactMap { engine.query("findSwimmer", [$0]) as? Fields }
@@ -619,6 +622,10 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     alert.addAction(UIAlertAction(title: "OK", style: .default))
     navigationController?.topViewController?.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
   }
+  private func showTotalResults(_ eventID: String) {
+    navigationController?.pushViewController(totalResultsController(eventID), animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
   private func totalResultsController(_ eventID: String) -> TotalResultsViewController {
     let controller = TotalResultsViewController(load: { [weak self] in
       guard let self else { return nil }

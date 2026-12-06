@@ -1,26 +1,59 @@
 import Foundation
 
 typealias Projection = [String: Any]
+
+private struct StartDiscipline: Equatable {
+  let gender, stroke: String
+  let distance: Int
+  let relayCount: Int?
+
+  init(_ event: MeetEvent) {
+    gender = event.gender
+    stroke = event.stroke
+    distance = event.distance
+    relayCount = event.relayCount
+  }
+}
+
 func prelimOf(_ m: Meet, _ e: MeetEvent) -> MeetEvent? {
   m.events.filter {
     $0.round == "PRE" && $0.gender == e.gender && $0.stroke == e.stroke && $0.distance == e.distance
       && $0.relayCount == e.relayCount && eventBefore(m, $0, e)
   }.sorted { eventBefore(m, $0, $1) }.last
 }
+func roundPrerequisitesAreFinished(_ m: Meet, _ event: MeetEvent, includeSemifinals: Bool = true,
+                                   isFinished: (MeetEvent) -> Bool) -> Bool {
+  guard event.round == "FIN" || (includeSemifinals && event.round == "SEM") else { return true }
+  let prelim = prelimOf(m, event)
+  if let prelim, !isFinished(prelim) { return false }
+  guard includeSemifinals, event.round == "FIN" else { return true }
+  let discipline = StartDiscipline(event)
+  return !m.events.contains { semi in
+    semi.round == "SEM" && StartDiscipline(semi) == discipline && eventBefore(m, semi, event)
+      && (prelim.map { eventBefore(m, $0, semi) } ?? true) && !isFinished(semi)
+  }
+}
+
 func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
             currentTiming: Bool? = nil) -> [Projection] {
-  func prelimIsOver(_ event: MeetEvent) -> Bool {
+  func roundIsFinished(_ event: MeetEvent) -> Bool {
     guard let currentTiming, !event.heats.isEmpty else { return eventIsOver(m, event, clock) }
     let states = sessionHeatStates(m, event.session, clock, currentTiming: currentTiming)
     return event.heats.allSatisfy { states[$0.id] == "finished" }
   }
   var rows = [Projection]()
   for r in m.swims where r.swimmerId == person.id {
-    guard let e = m.events.first(where: { $0.id == r.eventId }) else { continue }
-    if e.round == "FIN", let pre = prelimOf(m, e), !prelimIsOver(pre) { continue }
+    guard let e = m.events.first(where: { $0.id == r.eventId }),
+          roundPrerequisitesAreFinished(m, e, includeSemifinals: currentTiming != nil, isFinished: roundIsFinished)
+    else { continue }
     var events = [e]
-    if e.round == "PRE", r.status == nil, !prelimIsOver(e) {
-      events += m.events.filter { $0.round == "FIN" && prelimOf(m, $0)?.id == e.id }
+    if e.round == "PRE", !roundIsFinished(e) {
+      let statusHidden = currentTiming.map {
+        !eventResultVisibility(m, e, heatID: r.heatId, clock: clock, currentTiming: $0).heatFinished && r.status != "WDR"
+      } ?? false
+      if r.status == nil || statusHidden {
+        events += m.events.filter { $0.round == "FIN" && prelimOf(m, $0)?.id == e.id }
+      }
     }
     for candidate in events {
       guard let s = m.sessions.first(where: { $0.number == candidate.session }) else { continue }
@@ -32,7 +65,7 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
       let visibility = possible ? nil : currentTiming.map {
         eventResultVisibility(m, candidate, heatID: heat?.id, clock: clock, currentTiming: $0)
       }
-      let finished = visibility?.heatFinished ?? started
+      let finished = visibility?.heatFinished ?? (currentTiming == nil && started)
       let over = visibility?.eventOver ?? eventIsOver(m, candidate, clock)
       var row: Projection = [
         "eventId": candidate.id, "session": s.number, "club": r.club,
@@ -40,12 +73,12 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
         "ifQualified": possible, "date": s.date,
         "timeApproximate": time != nil && heat?.daytime == nil, "heatCount": candidate.heats.count,
         "phase": finished ? "done" : "later",
-        "awardsMedals": (visibility?.eventOver ?? true) && awardsMedals(m, candidate),
+        "awardsMedals": (visibility.map { $0.eventOver && $0.heatFinished } ?? (currentTiming == nil)) && awardsMedals(m, candidate),
       ]
       row["time"] = time
       row["entryTime"] = r.entryTime
       if possible {
-        let finals = m.swims.filter { $0.eventId == candidate.id }.compactMap(\.lane)
+        let finals = currentTiming == nil ? m.swims.filter { $0.eventId == candidate.id }.compactMap(\.lane) : []
         let seeds = m.swims.filter { $0.eventId == e.id }
         let maxLane = finals.max() ?? seeds.compactMap(\.lane).max() ?? 8
         let lanes = maxLane >= 10 ? 10 : maxLane >= 6 ? min(maxLane, 8) : 8
@@ -72,7 +105,7 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
         row["status"] = finished || r.status == "WDR" ? r.status : nil
       }
       row["places"] =
-        !possible && r.status == nil && over ? r.places.map(fields) : []
+        !possible && r.status == nil && over && (currentTiming == nil || finished) ? r.places.map(fields) : []
       if includePerson { row["swimmer"] = fields(person) }
       rows.append(row)
     }
@@ -82,6 +115,25 @@ func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool,
     $0["phase"] as? String == "later" && $0["status"] == nil && $0["ifQualified"] as? Bool == false
   }) {
     rows[i]["phase"] = "next"
+  }
+  if currentTiming != nil {
+    let startEventIDs = Set(rows.compactMap { $0["eventId"] as? String })
+    let cycleByEventID = Dictionary(m.events.filter { startEventIDs.contains($0.id) }.map { event in
+      let prelim = event.round == "SEM" || event.round == "FIN" ? prelimOf(m, event) : nil
+      return (event.id, prelim?.id ?? event.id)
+    }, uniquingKeysWith: { first, _ in first })
+    func cycleID(_ row: Projection) -> String? {
+      (row["eventId"] as? String).flatMap { cycleByEventID[$0] }
+    }
+    let cycleRows = Dictionary(grouping: rows, by: cycleID)
+    // Reuse already visibility-checked starts, in eventBefore order. Do not copy heat assignments
+    // (or a nested progression) into the comparison rows.
+    let progressionKeys: Set<String> = ["eventId", "eventName", "round", "phase", "ifQualified", "time", "timeApproximate",
+                                        "entryTime", "entryRank", "swimTime", "status", "places", "awardsMedals"]
+    let progressions = cycleRows.mapValues { $0.map { row in row.filter { progressionKeys.contains($0.key) } } }
+    for i in rows.indices {
+      rows[i]["progression"] = progressions[cycleID(rows[i])]
+    }
   }
   return rows
 }

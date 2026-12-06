@@ -29,13 +29,23 @@ final class LaunchTests: XCTestCase {
         XCTAssertEqual(start.value as? String, "Eingeklappt")
         start.tap()
         XCTAssertEqual(start.value as? String, "Ausgeklappt")
-        XCTAssertTrue(app.staticTexts["ABSCHNITT"].firstMatch.exists)
+        let section = app.staticTexts["swim-drawer-section"].firstMatch
+        XCTAssertTrue(section.exists)
+        XCTAssertTrue(section.label.hasPrefix("Abschnitt "))
+        XCTAssertFalse(start.label.contains("·"))
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "Meine Starts – expanded drawer"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         start.tap()
-        XCTAssertFalse(app.staticTexts["ABSCHNITT"].firstMatch.exists)
+        XCTAssertFalse(section.exists)
 
         let avatar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Profil:")).firstMatch
         avatar.tap()
-        XCTAssertTrue(app.staticTexts["Eigenes Profil entfernen"].waitForExistence(timeout: 5))
+        let options = app.navigationBars.buttons["Weitere Optionen"].firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        options.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Eigenes Profil entfernen"].firstMatch.waitForExistence(timeout: 5))
     }
 
     func testFollowedResultsCanBeFilteredAndExpanded() throws {
@@ -53,19 +63,56 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(first.exists)
         first.tap()
         XCTAssertEqual(first.value as? String, "Ausgeklappt")
-        XCTAssertTrue(app.buttons["Startdetails →"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["swim-drawer-swim"].firstMatch.exists)
         first.tap()
         XCTAssertEqual(first.value as? String, "Eingeklappt")
 
         let filters = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@",
                                                         "followed-filter-", "followed-filter-all"))
-        let swimmer = filters.firstMatch
-        swimmer.tap()
-        XCTAssertTrue(swimmer.isSelected)
+        let scope = filters.firstMatch
+        scope.tap()
+        XCTAssertTrue(scope.isSelected)
         XCTAssertFalse(all.isSelected)
-        XCTAssertTrue(results.firstMatch.exists)
+        if scope.identifier.hasPrefix("followed-filter-club-") {
+            let member = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "followed-club-swimmer-")).firstMatch
+            if member.exists {
+                member.tap()
+                XCTAssertTrue(member.isSelected)
+            }
+        }
+        let filteredStart = results.firstMatch
+        XCTAssertTrue(filteredStart.exists)
+        if filteredStart.value as? String != "Ausgeklappt" { filteredStart.tap() }
+        XCTAssertEqual(filteredStart.value as? String, "Ausgeklappt")
+        let profile = app.buttons["swim-drawer-profile"].firstMatch
+        XCTAssertTrue(profile.exists)
+        XCTAssertGreaterThanOrEqual(profile.frame.height, 44)
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "Gefolgt – expanded filtered drawer"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         all.tap()
         XCTAssertTrue(all.isSelected)
+    }
+
+    func testExpandedFollowedSwimShowsProgressionAndOpensTotalResults() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tab = app.tabBars.buttons["Gefolgt"]
+        guard tab.waitForExistence(timeout: 8) else { throw XCTSkip("Import a meet with results first.") }
+        tab.tap()
+        let start = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "followed-recent-")).firstMatch
+        guard start.waitForExistence(timeout: 5) else { throw XCTSkip("Follow a swimmer with a completed start first.") }
+        if start.value as? String != "Ausgeklappt" { start.tap() }
+        let entry = app.staticTexts["swim-progression-entry"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.label.hasPrefix("Meldung"))
+        let round = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "swim-progression-round-")).firstMatch
+        XCTAssertTrue(round.exists)
+        let placement = app.buttons["swim-drawer-total-results"].firstMatch
+        XCTAssertTrue(placement.exists)
+        placement.tap()
+        XCTAssertTrue(app.navigationBars["Gesamtergebnis"].waitForExistence(timeout: 5))
     }
 
     func testHeatNavigationAndLaneSorting() throws {

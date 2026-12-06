@@ -23,6 +23,8 @@ final class ProfileViewController: UIViewController {
   private let onOpenSwimmer: (Fields) -> Void
   private let onPreviewSwimmer: (Fields) -> UIViewController?
   private let onPreviewClub: (String) -> UIViewController?
+  private let onEvent: (String) -> Void
+  private let onTotalResults: (String) -> Void
   private let onHeat: (String, String) -> Void
   private let onSwim: (String, String) -> Void
   private let onShare: (String, UIView) -> Void
@@ -43,6 +45,8 @@ final class ProfileViewController: UIViewController {
        onOpenSwimmer: @escaping (Fields) -> Void,
        onPreviewSwimmer: @escaping (Fields) -> UIViewController?,
        onPreviewClub: @escaping (String) -> UIViewController?,
+       onEvent: @escaping (String) -> Void,
+       onTotalResults: @escaping (String) -> Void,
        onHeat: @escaping (String, String) -> Void,
        onSwim: @escaping (String, String) -> Void,
        onShare: @escaping (String, UIView) -> Void) {
@@ -57,6 +61,8 @@ final class ProfileViewController: UIViewController {
     self.onOpenSwimmer = onOpenSwimmer
     self.onPreviewSwimmer = onPreviewSwimmer
     self.onPreviewClub = onPreviewClub
+    self.onEvent = onEvent
+    self.onTotalResults = onTotalResults
     self.onHeat = onHeat
     self.onSwim = onSwim
     self.onShare = onShare
@@ -71,6 +77,8 @@ final class ProfileViewController: UIViewController {
        onOpenSwimmer: @escaping (Fields) -> Void,
        onPreviewSwimmer: @escaping (Fields) -> UIViewController?,
        onPreviewClub: @escaping (String) -> UIViewController?,
+       onEvent: @escaping (String) -> Void,
+       onTotalResults: @escaping (String) -> Void,
        onHeat: @escaping (String, String) -> Void,
        onSwim: @escaping (String, String) -> Void,
        onShare: @escaping (String, UIView) -> Void) {
@@ -85,6 +93,8 @@ final class ProfileViewController: UIViewController {
     self.onOpenSwimmer = onOpenSwimmer
     self.onPreviewSwimmer = onPreviewSwimmer
     self.onPreviewClub = onPreviewClub
+    self.onEvent = onEvent
+    self.onTotalResults = onTotalResults
     self.onHeat = onHeat
     self.onSwim = onSwim
     self.onShare = onShare
@@ -131,6 +141,8 @@ final class ProfileViewController: UIViewController {
     startsView.onProfile = { [weak self] person in self?.onOpenSwimmer(person) }
     startsView.onPreviewSwimmer = { [weak self] person in self?.onPreviewSwimmer(person) }
     startsView.onPreviewClub = { [weak self] club in self?.onPreviewClub(club) }
+    startsView.onEvent = { [weak self] event in self?.onEvent(event) }
+    startsView.onTotalResults = { [weak self] event in self?.onTotalResults(event) }
     startsView.onHeat = { [weak self] event, heat in self?.onHeat(event, heat) }
     startsView.onSwim = { [weak self] swimmer, event in self?.onSwim(swimmer, event) }
     startsView.onShare = { [weak self] text, source in self?.onShare(text, source) }
