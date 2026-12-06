@@ -27,7 +27,7 @@ final class ProfileViewController: UIViewController {
   private let onTotalResults: (String) -> Void
   private let onHeat: (String, String) -> Void
   private let onSwim: (String, String) -> Void
-  private let onShare: (String, UIView) -> Void
+  private let makeSharePayload: ((Fields, String, [Fields]) -> SharePayloadV1?)?
   private var tick: Timer?
 
   private let scrollView = UIScrollView()
@@ -49,7 +49,7 @@ final class ProfileViewController: UIViewController {
        onTotalResults: @escaping (String) -> Void,
        onHeat: @escaping (String, String) -> Void,
        onSwim: @escaping (String, String) -> Void,
-       onShare: @escaping (String, UIView) -> Void) {
+       makeSharePayload: @escaping (Fields, String, [Fields]) -> SharePayloadV1?) {
     self.subject = .swimmer(id: swimmerID)
     self.loadSwimmer = load
     self.loadClub = nil
@@ -65,7 +65,7 @@ final class ProfileViewController: UIViewController {
     self.onTotalResults = onTotalResults
     self.onHeat = onHeat
     self.onSwim = onSwim
-    self.onShare = onShare
+    self.makeSharePayload = makeSharePayload
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -80,8 +80,7 @@ final class ProfileViewController: UIViewController {
        onEvent: @escaping (String) -> Void,
        onTotalResults: @escaping (String) -> Void,
        onHeat: @escaping (String, String) -> Void,
-       onSwim: @escaping (String, String) -> Void,
-       onShare: @escaping (String, UIView) -> Void) {
+       onSwim: @escaping (String, String) -> Void) {
     self.subject = .club(name: clubName)
     self.loadSwimmer = nil
     self.loadClub = load
@@ -97,7 +96,7 @@ final class ProfileViewController: UIViewController {
     self.onTotalResults = onTotalResults
     self.onHeat = onHeat
     self.onSwim = onSwim
-    self.onShare = onShare
+    self.makeSharePayload = nil
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -145,7 +144,6 @@ final class ProfileViewController: UIViewController {
     startsView.onTotalResults = { [weak self] event in self?.onTotalResults(event) }
     startsView.onHeat = { [weak self] event, heat in self?.onHeat(event, heat) }
     startsView.onSwim = { [weak self] swimmer, event in self?.onSwim(swimmer, event) }
-    startsView.onShare = { [weak self] text, source in self?.onShare(text, source) }
     startsView.onFilterChange = { [weak self] in self?.render() }
     content.addArrangedSubview(startsView)
 
@@ -203,8 +201,11 @@ final class ProfileViewController: UIViewController {
     let mine = isMe?() ?? false
 
     navigationItem.title = fullName
-    configureNavBar(shareText: shareTextForSwimmer(name: fullName, swims: swims),
-                    followed: followed, isMe: mine, showMeOption: true)
+    configureNavBar(followed: followed, isMe: mine, showMeOption: true) { controller in
+      guard case .swimmer(let id) = controller.subject, let data = controller.loadSwimmer?(id),
+        let payload = controller.makeSharePayload?(data.swimmer, data.key, data.swims) else { return }
+      controller.present(ShareStartsSheetController(payload: payload), animated: true)
+    }
 
     heroContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
@@ -320,8 +321,13 @@ final class ProfileViewController: UIViewController {
   private func renderClub(name: String, swimmerCount: Int, upcoming: [Fields], completed: [Fields], clock: String) {
     let followed = isFollowed()
     navigationItem.title = name
-    configureNavBar(shareText: shareTextForClub(name: name, upcoming: upcoming, completed: completed),
-                    followed: followed, isMe: false, showMeOption: false)
+    configureNavBar(followed: followed, isMe: false, showMeOption: false) { controller in
+      let text = controller.shareTextForClub(name: name, upcoming: upcoming, completed: completed)
+      let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+      share.popoverPresentationController?.sourceView = controller.view
+      share.popoverPresentationController?.sourceRect = controller.view.bounds
+      controller.present(share, animated: true)
+    }
 
     heroContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
@@ -369,12 +375,13 @@ final class ProfileViewController: UIViewController {
 
   // MARK: - Navigation Bar Actions
 
-  private func configureNavBar(shareText: String, followed: Bool, isMe: Bool, showMeOption: Bool) {
+  private func configureNavBar(followed: Bool, isMe: Bool, showMeOption: Bool,
+                               onShare: @escaping (ProfileViewController) -> Void) {
     let shareItem = UIBarButtonItem(
       image: UIImage(systemName: "square.and.arrow.up"),
       primaryAction: UIAction { [weak self] _ in
         guard let self else { return }
-        onShare(shareText, view)
+        onShare(self)
       })
     shareItem.accessibilityLabel = "Teilen"
 
@@ -490,16 +497,6 @@ final class ProfileViewController: UIViewController {
   }
 
   // MARK: - Share Text
-
-  private func shareTextForSwimmer(name: String, swims: [Fields]) -> String {
-    let lines = swims.map { swim in
-      let time = swim["time"] as? String ?? "--:--"
-      let wk = swim["eventNumber"] ?? "–"
-      let event = swim["eventName"] as? String ?? ""
-      return "\(time) · WK \(wk) \(event)"
-    }
-    return (["Starts — \(name)"] + lines).joined(separator: "\n")
-  }
 
   private func shareTextForClub(name: String, upcoming: [Fields], completed: [Fields]) -> String {
     let total = upcoming.count + completed.count

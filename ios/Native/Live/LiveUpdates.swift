@@ -98,7 +98,12 @@ func isAllowedLiveBackend(_ url: URL) -> Bool {
     guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
     if http.statusCode == 200 {
       let decode = self.decode
-      let engine = try await Task.detached { try decode(data) }.value
+      let worker = Task.detached { try decode(data) }
+      let engine = try await withTaskCancellationHandler {
+        try await worker.value
+      } onCancel: {
+        worker.cancel()
+      }
       try Task.checkCancellation()
       apply(engine)
       etag = http.value(forHTTPHeaderField: "ETag")

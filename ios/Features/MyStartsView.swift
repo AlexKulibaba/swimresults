@@ -9,7 +9,7 @@ final class MeetStartsView: UIStackView {
   var onUnfollowClub: ((String) -> Void)?
   var onPreviewSwimmer: ((Projection) -> UIViewController?)?
   var onPreviewClub: ((String) -> UIViewController?)?
-  var onShare: ((String, UIView) -> Void)?
+  var onShare: ((Projection, [Projection]) -> Void)?
   var onEvent: ((String) -> Void)?
   var onTotalResults: ((String) -> Void)?
   var onHeat: ((String, String) -> Void)?
@@ -100,12 +100,8 @@ final class MeetStartsView: UIStackView {
     let name = "\(first) \(last)".trimmingCharacters(in: .whitespacesAndNewlines)
     heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let share = circle(label: "Starts teilen", image: "square.and.arrow.up")
-    share.addAction(UIAction { [weak self, weak share] _ in
-      guard let share else { return }
-      let lines = ordered.map { swim in
-        "\(startTime(swim)) · WK \(swim["eventNumber"] ?? "–") \(eventName(swim)) (\(status(swim) ?? swimTime(swim["swimTime"])))"
-      }
-      self?.onShare?((["Meine Starts — \(name)"] + lines).joined(separator: "\n"), share)
+    share.addAction(UIAction { [weak self] _ in
+      self?.onShare?(swimmer, ordered)
     }, for: .touchUpInside)
     let avatar = DS.swimmerAvatar(firstName: first, lastName: last, accessibilityLabel: "Profil: \(name)") { [weak self] in
       self?.onProfile?(swimmer)
@@ -122,6 +118,8 @@ final class MeetStartsView: UIStackView {
                showClub: (swimmer["clubs"] as? [String] ?? []).count > 1)
     }
   }
+
+  func focusFollowedSwimmer(id: String) { followScope = .swimmer(id) }
 
   func renderFollowing(clubs: [String], swimmers: [Projection], hasFollows: Bool,
                        recent: [Projection], upcoming: [Projection], clock: String) {

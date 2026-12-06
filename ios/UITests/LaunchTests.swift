@@ -15,6 +15,33 @@ final class LaunchTests: XCTestCase {
         if !restoredMeet { XCTAssertTrue(app.staticTexts["Noch kein Wettkampf"].exists) }
     }
 
+    func testLibraryImportMenuOpensShareSnapshot() {
+        let app = XCUIApplication()
+        app.launch()
+        let backToLibrary = app.navigationBars.buttons["Mediathek"]
+        let importButton = app.navigationBars.buttons["library-import"]
+        let libraryIsReady = NSPredicate { _, _ in importButton.exists || backToLibrary.exists }
+        wait(for: [XCTNSPredicateExpectation(predicate: libraryIsReady, object: nil)], timeout: 8)
+        if backToLibrary.exists { backToLibrary.tap() }
+        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
+        importButton.tap()
+        XCTAssertTrue(app.buttons["Datei wählen (.lxf, .lef, .json)"].waitForExistence(timeout: 5))
+        app.buttons["Link / Webseite importieren …"].tap()
+        let alert = app.alerts["Link / Webseite importieren"]
+        let field = alert.textFields["library-import-url"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let json = #"{"v":1,"m":"Snapshot Probe Meet","s":"Zoë Müller","k":"ui-test-snapshot","e":[{"d":"2026-11-12","t":"08:05","n":"200m Schmetterling"}]}"#
+        let encoded = Data(json.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        field.typeText("swimresults://s#u1.\(encoded)")
+        alert.buttons["Importieren"].tap()
+        XCTAssertTrue(app.staticTexts["Geteilte Starts"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Zoë Müller"].exists)
+        XCTAssertTrue(app.staticTexts["200m Schmetterling"].exists)
+    }
+
     func testMyStartsExpandsAndOpensProfile() throws {
         let app = XCUIApplication()
         app.launch()

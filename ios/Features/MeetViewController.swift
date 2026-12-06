@@ -56,6 +56,7 @@ private enum MeetTab: Int, CaseIterable {
 
 final class MeetTabBarController: UITabBarController, UINavigationControllerDelegate {
   private let engine: MeetEngine
+  fileprivate let sourceURL: URL?
   /// Live connection line shown above every screen of a live meet; nil for meet files.
   private var prompt: String?
   private var pages: [MeetViewController] = []
@@ -69,8 +70,9 @@ final class MeetTabBarController: UITabBarController, UINavigationControllerDele
 
   fileprivate var clock: String { formatter.string(from: replayDate ?? Date()) }
 
-  init(engine: MeetEngine) {
+  init(engine: MeetEngine, sourceURL: URL?) {
     self.engine = engine
+    self.sourceURL = sourceURL
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
     applyTheme()
@@ -109,6 +111,17 @@ final class MeetTabBarController: UITabBarController, UINavigationControllerDele
 
   func refreshSnapshot() {
     for page in pages { page.refreshSnapshot() }
+  }
+
+  func showSharedStarts(swimmerKey: String) {
+    // The following feed deliberately excludes the user's own starts.
+    let isMe = UserDefaults.standard.string(forKey: "me") == swimmerKey
+    let tab = isMe ? MeetTab.myStarts : MeetTab.following
+    if !isMe, let swimmer = engine.query("findSwimmer", [swimmerKey]) as? [String: Any],
+      let id = swimmer["id"] as? String {
+      pages[tab.rawValue].focusFollowedSwimmer(id: id)
+    }
+    selectedIndex = tab.rawValue
   }
 
   fileprivate func showSearch() { selectedIndex = MeetTab.search.rawValue }
@@ -236,11 +249,9 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       startsView.onPreviewSwimmer = { [weak self] swimmer in self?.swimmerController(swimmer) }
       startsView.onPreviewClub = { [weak self] club in self?.clubController(club) }
       startsView.onFilterChange = { [weak self] in self?.reloadRows() }
-      startsView.onShare = { [weak self] text, source in
-        let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-        share.popoverPresentationController?.sourceView = source
-        share.popoverPresentationController?.sourceRect = source.bounds
-        self?.present(share, animated: true)
+      startsView.onShare = { [weak self] swimmer, swims in
+        guard let self, let key = engine.query("swimmerKey", [swimmer]) as? String else { return }
+        present(ShareStartsSheetController(payload: sharePayload(swimmer, key: key, swims: swims)), animated: true)
       }
       startsView.onEvent = { [weak self] id in self?.showHeats(id) }
       startsView.onTotalResults = { [weak self] id in self?.showTotalResults(id) }
@@ -483,14 +494,15 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       onTotalResults: { [weak self] event in self?.showTotalResults(event) },
       onHeat: { [weak self] event, heat in self?.showHeat(event, heat) },
       onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) },
-      onShare: { [weak self] text, source in
-        guard let self else { return }
-        let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-        share.popoverPresentationController?.sourceView = source
-        share.popoverPresentationController?.sourceRect = source.bounds
-        present(share, animated: true)
+      makeSharePayload: { [weak self] person, key, swims in
+        self?.sharePayload(person, key: key, swims: swims)
       }
     )
+  }
+  private func sharePayload(_ swimmer: Fields, key: String, swims: [Fields]) -> SharePayloadV1 {
+    ShareLinkCodec.buildPayload(meetName: engine.meet.summary.name, swimmer: swimmer, swimmerKey: key,
+                                swims: swims, sourceURL: tabs?.sourceURL, worldAquaticsID: engine.competitionID,
+                                generatedDate: Date())
   }
   private func showSwimmer(_ swimmer: Fields) {
     guard let vc = swimmerController(swimmer) else { return }
@@ -526,14 +538,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
       onEvent: { [weak self] event in self?.showHeats(event) },
       onTotalResults: { [weak self] event in self?.showTotalResults(event) },
       onHeat: { [weak self] event, heat in self?.showHeat(event, heat) },
-      onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) },
-      onShare: { [weak self] text, source in
-        guard let self else { return }
-        let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-        share.popoverPresentationController?.sourceView = source
-        share.popoverPresentationController?.sourceRect = source.bounds
-        present(share, animated: true)
-      }
+      onSwim: { [weak self] swimmerID, event in self?.detail(swimmerID, event) }
     )
   }
   private func showClub(_ name: String) {
@@ -549,6 +554,8 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     defaults.set(follows("clubs").filter { $0 != name }, forKey: "clubs")
     reloadRows()
   }
+  fileprivate func focusFollowedSwimmer(id: String) { startsView.focusFollowedSwimmer(id: id) }
+
   private func renderFollowing() {
     let swimmerKeys = follows("swimmers")
     let clubNames = follows("clubs")

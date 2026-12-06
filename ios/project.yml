@@ -19,6 +19,32 @@ targets:
       path: NativeInfo.plist
       properties:
         UILaunchScreen: {}
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: LENEX Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.swimresults.lenex]
+          - CFBundleTypeName: LENEX Archive
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.swimresults.lenex-archive]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.swimresults.lenex
+            UTTypeDescription: LENEX Document
+            UTTypeConformsTo: [public.xml]
+            UTTypeTagSpecification:
+              public.filename-extension: [lef]
+          - UTTypeIdentifier: org.swimresults.lenex-archive
+            UTTypeDescription: LENEX Archive
+            UTTypeConformsTo: [public.zip-archive, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [lxf]
+        LSSupportsOpeningDocumentsInPlace: false
+        UISupportsDocumentBrowser: false
+        CFBundleURLTypes:
+          - CFBundleURLName: org.swimresults.ios
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [swimresults]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:

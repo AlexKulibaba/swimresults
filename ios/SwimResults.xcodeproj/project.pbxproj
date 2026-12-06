@@ -15,13 +15,13 @@
 		4D2682791B5C9D01B86C940D /* Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B99BC16885A37C2EF5E332D /* Events.swift */; };
 		50F6E2827BFC782E77C1BC22 /* ColorSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF40A018107FEBF2F85700CC /* ColorSystem.swift */; };
 		5C683EAF46DED5FA7B696DC1 /* SwimDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A807D7B459BEEB1551D7BDD /* SwimDetailViewController.swift */; };
-		B548F1938EAE40D880EF17CF /* TotalResultsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB9ED2E03C8C4519B614E8D0 /* TotalResultsViewController.swift */; };
 		5F22CC75D4E750C3ECE0A857 /* Archive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3868314FC8F3492149010811 /* Archive.swift */; };
 		65A3E477E41DD74A146C3696 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B61A33211986F09F5C089E /* Model.swift */; };
 		6A5E70C3A835B464C54A42DF /* MeetEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26995389409C6AF7B02D3CF7 /* MeetEngine.swift */; };
 		6A9DD0F48023CAD668460F10 /* PlacementBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CC447EB057B1F2689304F85 /* PlacementBadgeView.swift */; };
 		7318288312DBB9598B2FD841 /* LaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A5E0E23A25F9E762D4B16D7 /* LaunchTests.swift */; };
 		74898FBDCDBE038085D044B1 /* ProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C4CE6F9C2456EEC9E1E8347 /* ProfileViewController.swift */; };
+		8726B7F64C37A781CEE6AE99 /* ShareStartsSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BEF2B793C434CE0F88E579F /* ShareStartsSheetController.swift */; };
 		86AC5B9DF414557C646CE656 /* MeetLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E50B1AFDB664059F172774 /* MeetLibrary.swift */; };
 		8E70BDE7D5815590C1C05A41 /* MeetSchedulePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC6D688A20AF3FD428DA899 /* MeetSchedulePage.swift */; };
 		9C71AF2511FA9164CA875739 /* HeatDetailController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEEFF40AE64E66FEE96503D9 /* HeatDetailController.swift */; };
@@ -29,7 +29,10 @@
 		AC621C4635208898299EDEBE /* DesignComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EAB01C17FC0813459AFE508 /* DesignComponents.swift */; };
 		ADB35171ED23E50AC22ABB5A /* Schedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C8C4C803858C5D616491598 /* Schedule.swift */; };
 		B2E7439BEBF511D9E6008FEC /* LENEX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3186FC81006FB28E602F257A /* LENEX.swift */; };
+		B548F1938EAE40D880EF17CF /* TotalResultsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB9ED2E03C8C4519B614E8D0 /* TotalResultsViewController.swift */; };
 		B80E27978A5CD586F564BFBD /* LiveUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D56AB5B31D7B71AD049DB72 /* LiveUpdates.swift */; };
+		F9BDD0CFE283496BAF1FB969 /* MeetURLImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32FBCE5291AD42F9854B054D /* MeetURLImporter.swift */; };
+		2A3D92CB650A3EAAF802F48A /* ShareLinkCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2414032AE69C25DF04F043CE /* ShareLinkCodec.swift */; };
 		BA4D71C84BAF132A112E654F /* MeetSearchPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC11E8CAE9E5FB3334EB5318 /* MeetSearchPage.swift */; };
 		C73FCC85E5B663396353BF7F /* SplitComparisonController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EA60D9BD6C9A026B4E6736C /* SplitComparisonController.swift */; };
 		CDC4A618DD06E827E4EA5107 /* HeatsOverviewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F5FBFF789C68B72DAD32323 /* HeatsOverviewController.swift */; };
@@ -52,12 +55,14 @@
 /* Begin PBXFileReference section */
 		098E8DE892BF46E4BFE0E1EA /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		0A807D7B459BEEB1551D7BDD /* SwimDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwimDetailViewController.swift; sourceTree = "<group>"; };
-		FB9ED2E03C8C4519B614E8D0 /* TotalResultsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TotalResultsViewController.swift; sourceTree = "<group>"; };
 		0CC447EB057B1F2689304F85 /* PlacementBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacementBadgeView.swift; sourceTree = "<group>"; };
-		1ABAA1D33AC2A064741E0197 /* SwimResults.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SwimResults.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1ABAA1D33AC2A064741E0197 /* SwimResults.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SwimResults.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		26995389409C6AF7B02D3CF7 /* MeetEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetEngine.swift; sourceTree = "<group>"; };
 		2C4CE6F9C2456EEC9E1E8347 /* ProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileViewController.swift; sourceTree = "<group>"; };
+		2BEF2B793C434CE0F88E579F /* ShareStartsSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareStartsSheetController.swift; sourceTree = "<group>"; };
 		2D56AB5B31D7B71AD049DB72 /* LiveUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveUpdates.swift; sourceTree = "<group>"; };
+		32FBCE5291AD42F9854B054D /* MeetURLImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetURLImporter.swift; sourceTree = "<group>"; };
+		2414032AE69C25DF04F043CE /* ShareLinkCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareLinkCodec.swift; sourceTree = "<group>"; };
 		3186FC81006FB28E602F257A /* LENEX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LENEX.swift; sourceTree = "<group>"; };
 		36DFC6302AC24DC424F04F31 /* Aquatics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Aquatics.swift; sourceTree = "<group>"; };
 		3868314FC8F3492149010811 /* Archive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Archive.swift; sourceTree = "<group>"; };
@@ -81,6 +86,7 @@
 		DA84564E0B57266E4CA64FEF /* LiveLibraryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLibraryController.swift; sourceTree = "<group>"; };
 		DC11E8CAE9E5FB3334EB5318 /* MeetSearchPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetSearchPage.swift; sourceTree = "<group>"; };
 		E241A2F1F81E32DABF61D18D /* SwimResultsUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SwimResultsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FB9ED2E03C8C4519B614E8D0 /* TotalResultsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TotalResultsViewController.swift; sourceTree = "<group>"; };
 		FF40A018107FEBF2F85700CC /* ColorSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorSystem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -96,6 +102,7 @@
 				AF62772E0E8E01B7C5EA4CEC /* MyStartsView.swift */,
 				0CC447EB057B1F2689304F85 /* PlacementBadgeView.swift */,
 				2C4CE6F9C2456EEC9E1E8347 /* ProfileViewController.swift */,
+				2BEF2B793C434CE0F88E579F /* ShareStartsSheetController.swift */,
 				9EA60D9BD6C9A026B4E6736C /* SplitComparisonController.swift */,
 				0A807D7B459BEEB1551D7BDD /* SwimDetailViewController.swift */,
 				FB9ED2E03C8C4519B614E8D0 /* TotalResultsViewController.swift */,
@@ -176,6 +183,8 @@
 			children = (
 				DA84564E0B57266E4CA64FEF /* LiveLibraryController.swift */,
 				2D56AB5B31D7B71AD049DB72 /* LiveUpdates.swift */,
+				32FBCE5291AD42F9854B054D /* MeetURLImporter.swift */,
+				2414032AE69C25DF04F043CE /* ShareLinkCodec.swift */,
 			);
 			path = Live;
 			sourceTree = "<group>";
@@ -325,6 +334,8 @@
 				B2E7439BEBF511D9E6008FEC /* LENEX.swift in Sources */,
 				45FA60C5AC49F850F7FA6FC1 /* LiveLibraryController.swift in Sources */,
 				B80E27978A5CD586F564BFBD /* LiveUpdates.swift in Sources */,
+				F9BDD0CFE283496BAF1FB969 /* MeetURLImporter.swift in Sources */,
+				2A3D92CB650A3EAAF802F48A /* ShareLinkCodec.swift in Sources */,
 				6A5E70C3A835B464C54A42DF /* MeetEngine.swift in Sources */,
 				86AC5B9DF414557C646CE656 /* MeetLibrary.swift in Sources */,
 				8E70BDE7D5815590C1C05A41 /* MeetSchedulePage.swift in Sources */,
@@ -334,6 +345,7 @@
 				05BAA6FC65228FBB141E5761 /* MyStartsView.swift in Sources */,
 				6A9DD0F48023CAD668460F10 /* PlacementBadgeView.swift in Sources */,
 				74898FBDCDBE038085D044B1 /* ProfileViewController.swift in Sources */,
+				8726B7F64C37A781CEE6AE99 /* ShareStartsSheetController.swift in Sources */,
 				9F64850DDC9A97AA808EC31B /* Results.swift in Sources */,
 				D00AA65004BA2E223D20445D /* SceneDelegate.swift in Sources */,
 				ADB35171ED23E50AC22ABB5A /* Schedule.swift in Sources */,
@@ -378,6 +390,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 5CPQ9N7QAD;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NativeInfo.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -515,6 +528,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 5CPQ9N7QAD;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NativeInfo.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
