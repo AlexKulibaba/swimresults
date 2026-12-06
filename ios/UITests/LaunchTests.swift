@@ -4,8 +4,15 @@ final class LaunchTests: XCTestCase {
     func testLibraryIsVisibleOnLaunch() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts["Import a meet file"].waitForExistence(timeout: 8), "The meet library launch screen should offer file import")
-        XCTAssertTrue(app.staticTexts["Live competitions"].exists)
+        let backToLibrary = app.navigationBars.buttons["Mediathek"]
+        let importButton = app.navigationBars.buttons["library-import"]
+        let libraryIsReady = NSPredicate { _, _ in importButton.exists || backToLibrary.exists }
+        wait(for: [XCTNSPredicateExpectation(predicate: libraryIsReady, object: nil)], timeout: 8)
+        let restoredMeet = backToLibrary.exists
+        if restoredMeet { backToLibrary.tap() }
+        XCTAssertTrue(importButton.waitForExistence(timeout: 5), "The library should offer file import")
+        XCTAssertTrue(app.tables.descendants(matching: .any)["library-live"].firstMatch.exists)
+        if !restoredMeet { XCTAssertTrue(app.staticTexts["Noch kein Wettkampf"].exists) }
     }
 
     func testMyStartsExpandsAndOpensProfile() throws {
@@ -170,6 +177,11 @@ final class LaunchTests: XCTestCase {
         search.tap()
         XCTAssertTrue(app.searchFields.firstMatch.exists)
         library.tap()
-        XCTAssertTrue(app.staticTexts["Import a meet file"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.buttons["library-import"].waitForExistence(timeout: 5))
+        let savedMeet = app.tables.descendants(matching: .any)["library-meet"].firstMatch
+        XCTAssertTrue(savedMeet.exists)
+        savedMeet.swipeLeft()
+        XCTAssertTrue(app.buttons["Teilen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Löschen"].exists)
     }
 }

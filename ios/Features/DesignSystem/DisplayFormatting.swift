@@ -1,6 +1,28 @@
 import Foundation
 
 enum DisplayFormat {
+  static func libraryDates(firstDay: String, lastDay: String, now: Date = Date(),
+                           timeZone: TimeZone = .current) -> (text: String, isRunning: Bool)? {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.calendar = calendar
+    parser.timeZone = timeZone
+    parser.dateFormat = "yyyy-MM-dd"
+    guard let first = parser.date(from: firstDay), parser.string(from: first) == firstDay,
+          let last = parser.date(from: lastDay), parser.string(from: last) == lastDay,
+          first <= last else { return nil }
+
+    let formatter = DateIntervalFormatter()
+    formatter.locale = Locale(identifier: "de_DE")
+    formatter.calendar = calendar
+    formatter.timeZone = timeZone
+    formatter.dateTemplate = "dMMMy"
+    let today = calendar.startOfDay(for: now)
+    return (formatter.string(from: first, to: last), (first...last).contains(today))
+  }
+
   static func normalizeGender(_ text: String) -> String {
     var result = text
     let replacements = [(#"\bweiblich\b|\bweibl\."#, "w"), (#"\bmännlich\b|\bmännl\."#, "m")]
