@@ -8,8 +8,8 @@ function open(bytes: Uint8Array): Meet {
   return result.meet;
 }
 
-const event = (id: string, order: number, round: string, name: string, stroke: string, distance: number, daytime: string) => `
-  <EVENT eventid="${id}" number="${id}" gender="F" round="${round}" order="${order}">
+const event = (id: string, order: number, round: string, name: string, stroke: string, distance: number, daytime: string, gender = "F") => `
+  <EVENT eventid="${id}" number="${id}" gender="${gender}" round="${round}" order="${order}">
     <SWIMSTYLE name="${name}" stroke="${stroke}" relaycount="1" distance="${distance}" />
     <HEATS><HEAT heatid="${id}1" number="1" daytime="${daytime}" /><HEAT heatid="${id}2" number="2" daytime="${daytime.replace(/:00$/, ":05")}" /></HEATS>
   </EVENT>`;
@@ -30,6 +30,7 @@ const meet = open(
           ${event("10", 1, "PRE", "100m Freistil weiblich (Vorlauf)", "FREE", 100, "09:00")}
           ${event("20", 2, "TIM", "100m Rücken weiblich", "BACK", 100, "09:30")}
           ${event("30", 3, "TIM", "50m Freistil weiblich", "FREE", 50, "10:00")}
+          ${event("40", 4, "TIM", "100m Freistil männlich", "FREE", 100, "10:30", "M")}
         </EVENTS>
       </SESSION>
       <SESSION number="2" date="2026-11-12" daytime="17:00">
@@ -43,6 +44,7 @@ const meet = open(
           ${athlete("3", "Mia", result("4", "10", 1, "00:01:00.50", [[50, "00:00:29.00"]], "DSQ"))}
           ${athlete("4", "Paula", result("5", "20", 1, "00:01:05.00", []))}
           ${athlete("5", "Emma", result("6", "30", 1, "00:00:27.00", []))}
+          ${athlete("6", "Finn", result("7", "40", 1, "00:00:52.00", []))}
         </ATHLETES>
       </CLUB>`,
   }),
@@ -55,7 +57,7 @@ describe("choosing a swim to compare with", () => {
   const offered = (clock: string, query = "") =>
     comparableSwims(meet, annaPrelim, clock, query).map((swim) => `${swim.swimmer.firstName} ${swim.round}`);
 
-  test("offers completed swims over the same stroke and distance, from any heat or round, without swims with a status", () => {
+  test("offers completed swims of the same gender, stroke and distance, from any heat or round, without swims with a status", () => {
     expect(offered(afterTheMeet)).toEqual(["Anna FIN", "Lena PRE"]);
   });
 

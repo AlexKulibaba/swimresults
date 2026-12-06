@@ -11,9 +11,10 @@ enum DisplayFormat {
     return result
   }
 
+  /// Drops a trailing round, with or without parentheses; "A-Finale" stays because it names the final.
   static func cleanEventName(_ name: String) -> String {
     let normalized = normalizeGender(name)
-    return normalized.replacingOccurrences(of: #"\s*\((Vorlauf|Finale|Zeitlauf|Halbfinale)\)\s*$"#,
+    return normalized.replacingOccurrences(of: #"\s+\(?(Vorlauf|Finale|Zeitlauf|Halbfinale)\)?\s*$"#,
       with: "", options: [.regularExpression, .caseInsensitive])
   }
 

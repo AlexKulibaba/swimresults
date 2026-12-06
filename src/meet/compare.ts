@@ -40,8 +40,8 @@ export type Comparison =
   | { ok: false; reason: "different-stroke-or-distance" | "not-swum-yet" | "no-valid-time" };
 
 /**
- * Swims that can be compared with the given one: completed by the clock, with a valid time, over the same stroke and
- * distance in this meet, from any heat or round. Optionally narrowed by swimmer name; fastest first.
+ * Swims that can be compared with the given one: completed by the clock, with a valid time, of the same gender, stroke
+ * and distance in this meet, from any heat or round. Optionally narrowed by swimmer name; fastest first.
  */
 export function comparableSwims(meet: Meet, ref: SwimRef, clock: MeetClock, query = ""): ComparedSwim[] {
   const event = eventOf(meet, ref.eventId);
@@ -51,7 +51,7 @@ export function comparableSwims(meet: Meet, ref: SwimRef, clock: MeetClock, quer
     .filter((swim) => !(swim.swimmerId === ref.swimmerId && swim.eventId === ref.eventId))
     .filter((swim) => {
       const other = eventOf(meet, swim.eventId);
-      return other !== undefined && sameStyle(event, other) && hasStarted(meet, swim, clock);
+      return other !== undefined && other.gender === event.gender && sameStyle(event, other) && hasStarted(meet, swim, clock);
     })
     .flatMap((swim) => comparedSwim(meet, swim) ?? [])
     .filter((swim) => query.trim() === "" || matchesEveryWord(`${swim.swimmer.firstName} ${swim.swimmer.lastName}`, query))

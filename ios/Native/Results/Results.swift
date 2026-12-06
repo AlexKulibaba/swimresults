@@ -16,7 +16,8 @@ func resultQuery(_ m: Meet, _ name: String, _ args: [Any]) -> Any? {
     let query = string(2)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return m.swims.filter { !($0.swimmerId == r.0 && $0.eventId == r.1) }.compactMap {
       other -> [String: Any]? in
-      guard let e = m.events.first(where: { $0.id == other.eventId }), e.stroke == event.stroke,
+      guard let e = m.events.first(where: { $0.id == other.eventId }), e.gender == event.gender,
+        e.stroke == event.stroke,
         e.distance == event.distance,
         let start = startOfSwim(m, other), start < c, other.status == nil,
         let time = other.swimTime,
