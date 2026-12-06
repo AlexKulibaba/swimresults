@@ -484,7 +484,7 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
   }
   private func showSwimmer(_ swimmer: Fields) {
     guard let vc = swimmerController(swimmer) else { return }
-    navigationController?.pushViewController(vc, animated: true)
+    navigationController?.pushViewController(vc, animated: !UIAccessibility.isReduceMotionEnabled)
   }
   private func clubController(_ name: String) -> UIViewController? {
     guard engine.query("clubSchedule", [name, clock]) is Fields else { return nil }
@@ -561,54 +561,53 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     vc.rows = rows
     return vc
   }
-  private func show(_ title: String, _ rows: [Row]) {
-    navigationController?.pushViewController(rowsController(title, rows), animated: true)
-  }
-  private func person(_ s: Fields) -> String { "\(s["firstName"] ?? "") \(s["lastName"] ?? "")" }
-  private func time(_ value: Any?) -> String {
-    guard let n = (value as? NSNumber)?.intValue else { return "–" }
-    return String(
-      format: "%@%d:%02d.%02d", n < 0 ? "−" : "", abs(n) / 6000, abs(n) / 100 % 60, abs(n) % 100)
-  }
+  private func person(_ s: Fields) -> String { SwimResultLayout.swimmerName(s) }
   private func detail(_ id: String, _ event: String) {
-    guard let d = engine.query("swimDetail", [id, event, clock]) as? Fields else { return }
-    var rows = [
-      Row(
-        title: d["status"] as? String ?? time(d["swimTime"]),
-        detail: "Result · entry \(time(d["entryTime"]))")
-    ]
-    rows += (d["places"] as? [Fields] ?? []).map {
-      Row(title: "Place \($0["place"] ?? "")", detail: $0["group"] as? String ?? "")
-    }
-    for (key, label) in [
-      ("prelimTime", "Prelim"), ("reactionTime", "Reaction"),
-      ("differenceFromEntryTime", "Difference from entry"),
-    ] where d[key] is NSNumber { rows.append(Row(title: label, detail: time(d[key]))) }
-    rows += (d["splits"] as? [Fields] ?? []).map {
-      Row(
-        title: "\($0["to"] ?? "") m · \(time($0["cumulative"]))",
-        detail: "Segment \(time($0["segment"]))")
+    guard let result = engine.query("swimDetail", [id, event, clock]) as? Fields,
+          let swimmer = result["swimmer"] as? Fields else { return }
+    let heat = engine.meet.swims.first { $0.swimmerId == id && $0.eventId == event }?.heatId
+    let openHeat: (() -> Void)? = heat.map { heatID in
+      { [weak self] in self?.showHeat(event, heatID) }
     }
     let ref = ["swimmerId": id, "eventId": event]
-    rows.append(
-      Row(title: "Compare swims", detail: "Same stroke and distance") { [weak self] in
+    let canCompare = !(result["status"] is String) && result["swimTime"] is Int
+    let compare: (() -> Void)? = canCompare ? { [weak self] in self?.chooseComparison(for: ref) } : nil
+    let detail = SwimDetailViewController(result, openHeat: openHeat, openProfile: { [weak self] in
+      self?.showSwimmer(swimmer)
+    }, compare: compare)
+    navigationController?.pushViewController(detail, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  private func chooseComparison(for ref: [String: String]) {
+    let others = engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []
+    let rows = others.compactMap { other -> Row? in
+      guard let swimmer = other["swimmer"] as? Fields, let id = swimmer["id"] as? String,
+            let event = other["eventId"] as? String, let time = other["swimTime"] as? Int else { return nil }
+      let round = (other["round"] as? String).map(DisplayFormat.roundName)
+      let subtitle = [other["eventNumber"].map { "WK \($0)" }, round, DisplayFormat.time(time)]
+        .compactMap { $0 }.joined(separator: " · ")
+      return Row(title: person(swimmer), detail: subtitle) { [weak self] in
         guard let self else { return }
-        let others = engine.query("comparableSwims", [ref, clock]) as? [Fields] ?? []
-        show(
-          "Compare with",
-          others.map { other in
-            let s = other["swimmer"] as? Fields ?? [:]
-            return Row(title: self.person(s), detail: self.time(other["swimTime"])) { [weak self] in
-              guard let self,
-                let c = engine.query(
-                  "compareSwims",
-                  [ref, ["swimmerId": s["id"], "eventId": other["eventId"]], clock]) as? Fields
-              else { return }
-              navigationController?.pushViewController(SplitComparisonController(c), animated: true)
-            }
-          })
-      })
-    show(d["eventName"] as? String ?? "Swim", rows)
+        guard let comparison = engine.query("compareSwims", [ref, ["swimmerId": id, "eventId": event], clock]) as? Fields,
+              comparison["ok"] as? Bool == true else {
+          showComparisonUnavailable()
+          return
+        }
+        navigationController?.pushViewController(SplitComparisonController(comparison),
+                                                 animated: !UIAccessibility.isReduceMotionEnabled)
+      }
+    }
+    guard !rows.isEmpty else { showComparisonUnavailable(); return }
+    navigationController?.pushViewController(rowsController("Vergleich auswählen", rows),
+                                             animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  private func showComparisonUnavailable() {
+    let alert = UIAlertController(title: "Kein Laufvergleich verfügbar",
+                                  message: "Für den Vergleich braucht es gültige Zeiten über dieselbe Strecke und Schwimmart.",
+                                  preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "OK", style: .default))
+    navigationController?.topViewController?.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
   }
   private func heatsController(_ id: String) -> HeatsOverviewController {
     let vc = HeatsOverviewController(load: { [weak self] in
@@ -644,7 +643,8 @@ private final class MeetViewController: UITableViewController, UISearchResultsUp
     return heat
   }
   private func showHeat(_ eventID: String, _ heatID: String, overview: UIViewController? = nil) {
-    navigationController?.pushViewController(heatController(eventID, heatID, overview: overview), animated: true)
+    navigationController?.pushViewController(heatController(eventID, heatID, overview: overview),
+                                             animated: !UIAccessibility.isReduceMotionEnabled)
   }
   private func isFollowing(_ swimmer: Fields) -> Bool {
     guard let key = engine.query("swimmerKey", [swimmer]) as? String else { return false }

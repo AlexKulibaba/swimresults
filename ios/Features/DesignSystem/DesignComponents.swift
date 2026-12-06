@@ -153,7 +153,8 @@ extension DS {
     return view
   }
 
-  static func badge(_ text: String, tone: BadgeTone = .neutral, mono: Bool = false) -> UILabel {
+  static func badge(_ text: String, tone: BadgeTone = .neutral, mono: Bool = false,
+                    pill: Bool = false) -> UILabel {
     let signal: Color.Signal?
     switch tone {
     case .amber: signal = Color.live
@@ -171,13 +172,20 @@ extension DS {
     label.adjustsFontForContentSizeCategory = true
     label.textColor = signal?.ink ?? (tone == .muted ? Color.inkMuted : Color.inkSecondary)
     label.backgroundColor = signal?.softFill ?? Color.surfaceSubtle
-    label.layer.cornerRadius = Radius.badge
+    label.layer.cornerRadius = pill ? Radius.chip : Radius.badge
     label.layer.cornerCurve = .continuous
     label.clipsToBounds = true
-    label.insets = UIEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
+    label.insets = pill ? UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+      : UIEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
     label.setContentHuggingPriority(.required, for: .horizontal)
     label.setContentCompressionResistancePriority(.required, for: .horizontal)
     return label
+  }
+
+  /// Positive/negative outcomes use the same pill on result and comparison screens.
+  static func resultDeltaBadge(_ text: String, favorable: Bool?) -> UILabel {
+    let tone: BadgeTone = favorable.map { $0 ? .green : .red } ?? .neutral
+    return badge(text, tone: tone, mono: true, pill: true)
   }
 
   final class HeatCubeButton: UIButton {

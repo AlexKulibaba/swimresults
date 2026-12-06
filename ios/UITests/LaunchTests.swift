@@ -102,6 +102,41 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
     }
 
+    func testSwimDetailOpensMeasuredComparison() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let schedule = app.tabBars.buttons["Zeitplan"]
+        guard schedule.waitForExistence(timeout: 8) else { throw XCTSkip("Import a completed meet first.") }
+        schedule.tap()
+        let event = app.tables.cells.firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        event.tap()
+        let heat = app.tables.cells["heat-overview-1"].firstMatch
+        guard heat.waitForExistence(timeout: 5) else { throw XCTSkip("The first event needs heats.") }
+        heat.tap()
+        let lane = app.tables.cells.matching(NSPredicate(format:
+            "identifier BEGINSWITH %@ AND label MATCHES %@", "heat-lane-", ".*Ergebnis [0-9]+:[0-9]+,[0-9]+.*")).firstMatch
+        guard lane.waitForExistence(timeout: 5) else { throw XCTSkip("The first heat needs a valid result.") }
+        lane.tap()
+        XCTAssertTrue(app.staticTexts["swim-detail-event"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["swim-detail-result"].exists)
+        XCTAssertTrue(app.buttons["Lauf öffnen"].exists)
+        XCTAssertTrue(app.buttons["Schwimmerprofil"].exists)
+        let compare = app.buttons["Mit anderem Lauf vergleichen"]
+        let detail = app.scrollViews.firstMatch
+        for _ in 0..<8 where !compare.isHittable { detail.swipeUp() }
+        XCTAssertTrue(compare.isHittable)
+        compare.tap()
+        let partner = app.tables.cells.firstMatch
+        guard partner.waitForExistence(timeout: 5) else { throw XCTSkip("The meet needs another timed swim of the same distance and stroke.") }
+        partner.tap()
+        XCTAssertTrue(app.navigationBars["Laufvergleich"].waitForExistence(timeout: 5))
+        let point = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier BEGINSWITH %@", "comparison-split-")).firstMatch
+        XCTAssertTrue(point.exists)
+        XCTAssertTrue(point.label.contains("Differenz"))
+    }
+
     func testZeitplanSectionFilterCanBeReset() throws {
         let app = XCUIApplication()
         app.launch()
