@@ -58,7 +58,7 @@ export interface Heat {
 
 export type HeatResultStatus = "official" | "provisional";
 
-/** An individual event; relays are not part of the meet model. */
+/** An individual or relay event. */
 export interface MeetEvent {
   id: string;
   number: number;
@@ -71,8 +71,10 @@ export interface MeetEvent {
   gender: string;
   /** LENEX stroke code, e.g. "FREE" or "MEDLEY". */
   stroke: string;
-  /** Metres. */
+  /** Total metres, including all legs for a relay. */
   distance: number;
+  /** Present only for relays. */
+  relayCount?: number;
   /** Scheduled start, "HH:MM". */
   daytime: string | null;
   heats: Heat[];
@@ -111,6 +113,35 @@ export interface SwimRecord {
   places: Place[];
 }
 
+export interface RelayLeg {
+  number: number;
+  swimmerId: string | null;
+  stroke: string;
+  /** Duration of this leg, not the cumulative team time (hundredths). */
+  splitTime: number | null;
+  /** Start or takeover time in hundredths. */
+  reactionTime: number | null;
+}
+
+export interface RelayRecord {
+  id: string;
+  eventId: string;
+  club: string;
+  name: string | null;
+  number: number | null;
+  heatId: string | null;
+  lane: number | null;
+  status: SwimStatus | null;
+  entryTime: number | null;
+  swimTime: number | null;
+  places: Place[];
+  legs: RelayLeg[];
+}
+
+export function relayLegStroke(stroke: string, number: number): string {
+  return stroke === "MEDLEY" ? (["BACK", "BREAST", "FLY", "FREE"][number - 1] ?? stroke) : stroke;
+}
+
 export interface Meet {
   summary: MeetSummary;
   clubs: Club[];
@@ -118,4 +149,5 @@ export interface Meet {
   sessions: Session[];
   events: MeetEvent[];
   swims: SwimRecord[];
+  relays?: RelayRecord[];
 }

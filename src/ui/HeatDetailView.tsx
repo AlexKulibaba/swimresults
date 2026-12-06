@@ -14,6 +14,7 @@ import {
   statusLabel,
 } from "./format";
 import { PlacementDisplay } from "./PlacementDisplay";
+import { RelayTeamRow } from "./RelayTeamRow";
 import { SplitGraph } from "./SplitGraph";
 
 interface Props {
@@ -127,7 +128,11 @@ export function HeatDetailView({
         />
       )}
 
-      {heat.lanes.length === 0 ? (
+      {heat.teams && heat.teams.length > 0 ? (
+        <ol className="lane-card relay-teams" key={heat.id} aria-label="Staffeln">
+          {heat.teams.map((team) => <RelayTeamRow key={team.id} team={team} finished={finished} medals={event.awardsMedals} />)}
+        </ol>
+      ) : heat.lanes.length === 0 ? (
         <p className="muted">In diesem Lauf sind keine Bahnen belegt.</p>
       ) : (
         <div className="lane-card">

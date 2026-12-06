@@ -68,13 +68,15 @@ func parseLENEX(_ data: Data) throws -> Meet {
           }
         }
       }
-      guard let style = e.children["SWIMSTYLE"]?.first, Int(style["relaycount"] ?? "1") == 1 else {
-        continue
-      }
-      let distance = Int(style["distance"] ?? "") ?? 0
+      guard let style = e.children["SWIMSTYLE"]?.first else { continue }
+      let count = Int(style["relaycount"] ?? "") ?? 1
+      let relayCount = (2...16).contains(count) ? count : nil
+      let legDistance = min(max(Int(style["distance"] ?? "") ?? 0, 0), 1_000_000)
+      let distance = legDistance * (relayCount ?? 1)
       let stroke = style["stroke"] ?? ""
       let gender = e["gender"] ?? ""
-      let name = ["\(distance)m", strokes[stroke] ?? stroke, genders[gender]].compactMap { $0 }
+      let prefix = relayCount.map { "\($0)x" } ?? ""
+      let name = ["\(prefix)\(legDistance)m", strokes[stroke] ?? stroke, genders[gender]].compactMap { $0 }
         .joined(separator: " ")
       let heats = e.list("HEATS", "HEAT").map {
         Heat(id: $0["heatid"] ?? "", number: Int($0["number"] ?? "") ?? 0, daytime: $0["daytime"])
@@ -84,10 +86,11 @@ func parseLENEX(_ data: Data) throws -> Meet {
           id: e["eventid"] ?? "", number: Int(e["number"] ?? "") ?? 0,
           order: Int(e["order"] ?? e["number"] ?? "") ?? 0, session: session.number,
           name: style["name"] ?? name, round: e["round"] ?? "TIM", gender: gender, stroke: stroke,
-          distance: distance, daytime: e["daytime"], heats: heats))
+          distance: distance, daytime: e["daytime"], heats: heats, relayCount: relayCount))
     }
   }
-  let valid = Set(events.map(\.id))
+  let valid = Set(events.filter { $0.relayCount == nil }.map(\.id))
+  var swimmerIDs = [String: String]()
   var swimmers = [Swimmer]()
   var swims = [SwimRecord]()
   var licenses = [String: Int]()
@@ -108,6 +111,7 @@ func parseLENEX(_ data: Data) throws -> Meet {
             jahrgang: a["birthdate"].flatMap { Int($0.prefix(4)) }, clubs: [club], license: license)
         )
       }
+      swimmerIDs[original] = id
       var order = [String]()
       var records = [String: SwimRecord]()
       func store(_ row: SwimRecord) {
@@ -140,9 +144,54 @@ func parseLENEX(_ data: Data) throws -> Meet {
       swims.append(contentsOf: order.compactMap { records[$0] })
     }
   }
+  let relayEvents = Dictionary(events.filter { $0.relayCount != nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  let relays = clubNodes.enumerated().flatMap { clubIndex, club in
+    club.list("RELAYS", "RELAY").enumerated().flatMap { index, relay -> [RelayRecord] in
+      let entryRows = relay.list("ENTRIES", "ENTRY")
+      let resultRows = relay.list("RESULTS", "RESULT")
+      let entries = Dictionary(entryRows.compactMap { row in row["eventid"].map { ($0, row) } }, uniquingKeysWith: { _, last in last })
+      let results = Dictionary(resultRows.compactMap { row in row["eventid"].map { ($0, row) } }, uniquingKeysWith: { _, last in last })
+      var seen = Set<String>()
+      return (entryRows + resultRows).compactMap { row in
+        guard let eventID = row["eventid"], seen.insert(eventID).inserted,
+          let event = relayEvents[eventID], let count = event.relayCount else { return nil }
+        let entry = entries[eventID], result = results[eventID]
+        var times = [0: 0]
+        for split in result?.list("SPLITS", "SPLIT") ?? [] {
+          if let distance = Int(split["distance"] ?? ""), let time = hundredths(split["swimtime"]), time > 0 {
+            times[distance] = time
+          }
+        }
+        let swimTime = hundredths(result?["swimtime"])
+        if let swimTime, swimTime > 0 { times[event.distance] = swimTime }
+        let lineup = result?.children["RELAYPOSITIONS"] == nil ? entry : result
+        let positions = Dictionary((lineup?.list("RELAYPOSITIONS", "RELAYPOSITION") ?? []).compactMap { position in
+          Int(position["number"] ?? "").map { ($0, position) }
+        }, uniquingKeysWith: { _, last in last })
+        let legDistance = event.distance / count
+        let legs = (1...count).map { number in
+          let position = positions[number]
+          let splitTime: Int?
+          if let start = times[(number - 1) * legDistance], let finish = times[number * legDistance], finish > start {
+            splitTime = finish - start
+          } else { splitTime = nil }
+          return RelayLeg(
+            number: number, swimmerId: position?["athleteid"].flatMap { swimmerIDs[$0] },
+            stroke: relayLegStroke(event.stroke, number), splitTime: splitTime,
+            reactionTime: Int(position?["reactiontime"] ?? (number == 1 ? result?["reactiontime"] : nil) ?? ""))
+        }
+        return RelayRecord(
+          id: "lenex-\(clubIndex)-\(index)", eventId: eventID, club: club["name"] ?? "",
+          name: relay["name"].flatMap { $0.isEmpty ? nil : $0 }, number: Int(relay["number"] ?? ""),
+          heatId: result?["heatid"] ?? entry?["heatid"], lane: Int(result?["lane"] ?? entry?["lane"] ?? ""),
+          status: result?["status"], entryTime: hundredths(entry?["entrytime"]), swimTime: swimTime,
+          places: places[result?["resultid"] ?? ""] ?? [], legs: legs)
+      }
+    }
+  }
   return Meet(
     summary: MeetSummary(
       name: meet["name"] ?? "", city: meet["city"] ?? "", course: meet["course"] ?? "",
       firstDay: first, lastDay: last), clubs: clubNodes.map { Club(name: $0["name"] ?? "") },
-    swimmers: swimmers, sessions: sessions, events: events, swims: swims)
+    swimmers: swimmers, sessions: sessions, events: events, swims: swims, relays: relays)
 }

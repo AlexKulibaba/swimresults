@@ -100,7 +100,6 @@ const sampleSnapshot: WorldAquaticsSnapshot = {
       ],
     },
     {
-      // Relays are excluded from the individual meet model.
       Id: "ev-relay",
       DisciplineName: "Women's 4x100m Freestyle Relay",
       Gender: "Women",
@@ -178,12 +177,13 @@ describe("World Aquatics converter", () => {
     expect(meet.sessions[0]).toMatchObject({ number: 1, date: "2026-12-01", daytime: "10:02" });
     expect(meet.sessions[1]).toMatchObject({ number: 2, date: "2026-12-01", daytime: "19:02" });
 
-    // Relays and summary heats are excluded; timed finals split cleanly into morning & evening events.
+    // Summary heats are excluded; timed finals split cleanly into morning & evening events.
     expect(meet.events.map((e) => `${e.name} [${e.round}] S${e.session}`)).toEqual([
       "400m Freistil weiblich [PRE] S1",
       "1500m Freistil männlich [TIM] S1",
       "400m Freistil weiblich [FIN] S2",
       "1500m Freistil männlich [TIM] S2",
+      "4x100m Freistil weiblich [FIN] S2",
     ]);
 
     // Medal rule: prelims before a final do not award medals, the final does.
@@ -231,7 +231,7 @@ describe("World Aquatics converter", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.meet.summary.city).toBe("Beijing");
-      expect(result.meet.events).toHaveLength(4);
+      expect(result.meet.events).toHaveLength(5);
     }
   });
 

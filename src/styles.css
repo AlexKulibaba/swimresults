@@ -3781,3 +3781,29 @@ button.primary {
     bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px));
   }
 }
+
+.relay-teams {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.relay-team + .relay-team {
+  border-top: 1px solid var(--border);
+}
+
+.relay-team summary {
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.75rem;
+}
+
+.relay-team summary::after { content: "▸"; }
+.relay-team details[open] summary::after { content: "▾"; }
+.relay-team summary small,
+.relay-team__legs small { display: block; }
+.relay-team__legs { margin: 0 0 0.75rem; padding-inline: 3rem 0.75rem; }
+.relay-team__legs li + li { margin-top: 0.4rem; }

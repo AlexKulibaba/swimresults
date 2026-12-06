@@ -33,6 +33,9 @@ private func sessionEvents(_ m: Meet, _ clock: String) -> [[String: Any]] {
     m.swims.filter {
       $0.heatId != nil && ($0.swimTime != nil || ($0.status != nil && $0.status != "WDR"))
     }.compactMap { $0.heatId })
+  let relayResult = Set((m.relays ?? []).filter {
+    $0.swimTime != nil || ($0.status != nil && $0.status != "WDR")
+  }.compactMap(\.heatId))
   return m.sessions.sorted { $0.date == $1.date ? $0.number < $1.number : $0.date < $1.date }.map {
     s in
     let heatStates = states(m, s.number, clock)
@@ -66,7 +69,10 @@ private func sessionEvents(_ m: Meet, _ clock: String) -> [[String: Any]] {
         "daytime": (sortedHeats(e).first?.daytime ?? e.daytime ?? s.daytime).map { $0 as Any }
           ?? NSNull(), "state": st, "heats": hs, "finishedHeats": f,
         "hasResults": st == "finished"
-          && hs.contains { result.contains($0["id"] as? String ?? "") },
+          && hs.contains {
+            let id = $0["id"] as? String ?? ""
+            return result.contains(id) || relayResult.contains(id)
+          },
       ]
     }
     return ["session": fields(s), "events": events]
@@ -94,6 +100,8 @@ private func eventHeats(_ m: Meet, _ id: String, _ clock: String) -> [String: An
   let sorted = sortedHeats(e)
   let state = states(m, s.number, clock)
   let over = eventIsOver(m, e, clock)
+  let relays = (m.relays ?? []).filter { $0.eventId == e.id }
+  let heatSwimmers = Dictionary(m.swimmers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
   let heats: [[String: Any]] = sorted.map { h in
     let st = state[h.id] ?? "scheduled"
     let finished = st == "finished"
@@ -116,11 +124,29 @@ private func eventHeats(_ m: Meet, _ id: String, _ clock: String) -> [String: An
           "splits": valid && !r.splits.isEmpty ? splitProjection(r, e.distance, t!) : [],
         ]
       }.sorted { ($0["lane"] as? Int ?? Int.max) < ($1["lane"] as? Int ?? Int.max) }
-    return [
+    var projection: [String: Any] = [
       "id": h.id, "number": h.number, "heatCount": sorted.count,
       "daytime": (h.daytime ?? e.daytime ?? s.daytime).map { $0 as Any } ?? NSNull(), "state": st,
       "resultStatus": h.resultStatus.map { $0 as Any } ?? NSNull(), "lanes": lanes,
     ]
+    if e.relayCount != nil {
+      projection["teams"] = relays.filter { $0.heatId == h.id }
+        .sorted { ($0.lane ?? Int.max) < ($1.lane ?? Int.max) }.map { team -> [String: Any] in
+          ["id": team.id, "club": team.club, "name": team.name as Any? ?? NSNull(),
+           "number": team.number as Any? ?? NSNull(), "lane": team.lane as Any? ?? NSNull(),
+           "entryTime": team.entryTime as Any? ?? NSNull(),
+           "swimTime": (finished ? team.swimTime : nil) as Any? ?? NSNull(),
+           "status": (finished || team.status == "WDR" ? team.status : nil) as Any? ?? NSNull(),
+           "places": finished && team.status == nil && over ? team.places.map(fields) : [],
+           "legs": team.legs.map { leg -> [String: Any] in
+             ["number": leg.number, "stroke": leg.stroke,
+              "swimmer": leg.swimmerId.flatMap { heatSwimmers[$0] }.map(fields) as Any? ?? NSNull(),
+              "splitTime": (finished ? leg.splitTime : nil) as Any? ?? NSNull(),
+              "reactionTime": (finished ? leg.reactionTime : nil) as Any? ?? NSNull()]
+           }]
+        }
+    }
+    return projection
   }
   return [
     "event": [

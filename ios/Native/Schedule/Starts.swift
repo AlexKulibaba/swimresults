@@ -4,7 +4,7 @@ typealias Projection = [String: Any]
 func prelimOf(_ m: Meet, _ e: MeetEvent) -> MeetEvent? {
   m.events.filter {
     $0.round == "PRE" && $0.gender == e.gender && $0.stroke == e.stroke && $0.distance == e.distance
-      && eventBefore(m, $0, e)
+      && $0.relayCount == e.relayCount && eventBefore(m, $0, e)
   }.sorted { eventBefore(m, $0, $1) }.last
 }
 func starts(_ m: Meet, _ person: Swimmer, _ clock: String, includePerson: Bool) -> [Projection] {

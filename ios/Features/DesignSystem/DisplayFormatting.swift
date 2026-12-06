@@ -1,6 +1,23 @@
 import Foundation
 
 enum DisplayFormat {
+  static func relayName(_ team: [String: Any]) -> String {
+    if let name = team["name"] as? String { return name }
+    let club = team["club"] as? String ?? ""
+    return (team["number"] as? Int).map { "\(club) · Staffel \($0)" } ?? club
+  }
+
+  static func relayLeg(_ leg: [String: Any]) -> String {
+    let number = leg["number"] as? Int ?? 0
+    let swimmer = leg["swimmer"] as? [String: Any]
+    let name = swimmer.map { "\($0["firstName"] ?? "") \($0["lastName"] ?? "")" } ?? "Nicht angegeben"
+    let stroke = leg["stroke"] as? String ?? ""
+    let strokes = ["BACK": "Rücken", "BREAST": "Brust", "FLY": "Schmetterling", "FREE": "Freistil"]
+    let split = (leg["splitTime"] as? Int).map { time($0) }
+    let rt = (leg["reactionTime"] as? Int).map { "\(number == 1 ? "RT" : "Wechsel") \(seconds($0))" }
+    return ["\(number). \(name)", strokes[stroke] ?? stroke, split, rt].compactMap { $0 }.joined(separator: " · ")
+  }
+
   static func libraryDates(firstDay: String, lastDay: String, now: Date = Date(),
                            timeZone: TimeZone = .current) -> (text: String, isRunning: Bool)? {
     var calendar = Calendar(identifier: .gregorian)
@@ -64,7 +81,11 @@ enum DisplayFormat {
     return String(format: "%02d:%02d,%02d", ticks / 6000, ticks / 100 % 60, ticks % 100)
   }
 
-  static func seconds(_ ticks: Int) -> String { String(format: "%d,%02d s", ticks / 100, ticks % 100) }
+  static func seconds(_ ticks: Int) -> String {
+    let sign = ticks < 0 ? "−" : ""
+    let fraction = String(format: "%02d", abs(ticks % 100))
+    return "\(sign)\(abs(ticks / 100)),\(fraction) s"
+  }
 
   static func delta(_ ticks: Int?, status: String?) -> (text: String, isFaster: Bool, isSlower: Bool)? {
     guard status == nil, let ticks else { return nil }

@@ -1,4 +1,4 @@
-import type { Heat, HeatResultStatus, Meet, MeetEvent, Place, Round, Session, Split, Swimmer, SwimRecord } from "./model";
+import { relayLegStroke, type Heat, type HeatResultStatus, type Meet, type MeetEvent, type Place, type RelayRecord, type Round, type Session, type Split, type Swimmer, type SwimRecord } from "./model";
 
 export interface WorldAquaticsCompetitionPayload {
   Id?: string;
@@ -51,6 +51,8 @@ export interface WorldAquaticsResultPayload {
   LastName?: string;
   FullName?: string;
   NAT?: string;
+  NATName?: string;
+  SubResults?: (WorldAquaticsResultPayload & { SubResultTime?: string | null })[];
   Lane?: number | null;
   Time?: string | null;
   RT?: string | null;
@@ -114,7 +116,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
 
   const meetYear = Number((competition.From ?? "").slice(0, 4)) || new Date().getFullYear();
 
-  // Group non-summary heats of individual events into (discipline, phase, sessionSlot).
+  // Group non-summary heats into (discipline, phase, sessionSlot).
   // Timed finals with slow morning heats + fast evening heat split cleanly into their respective sessions.
   interface PhaseGroup {
     key: string;
@@ -123,6 +125,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
     gender: string;
     stroke: string;
     distance: number;
+    relayCount: number;
     germanBaseName: string;
     round: Round;
     date: string;
@@ -134,8 +137,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
   const groups = new Map<string, PhaseGroup>();
 
   for (const ev of rawEvents) {
-    if (isRelayDiscipline(ev.DisciplineName)) continue;
-    const parsed = parseDiscipline(ev.DisciplineName, ev.Gender);
+    const parsed = parseDiscipline(ev.DisciplineName);
     if (!parsed) continue;
 
     for (const heat of ev.Heats ?? []) {
@@ -159,6 +161,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
           gender: parsed.gender,
           stroke: parsed.stroke,
           distance: parsed.distance,
+          relayCount: parsed.relayCount,
           germanBaseName: parsed.germanName,
           round,
           date,
@@ -174,7 +177,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
   }
 
   if (groups.size === 0) {
-    throw new Error("World Aquatics snapshot contains no scheduled individual heats");
+    throw new Error("World Aquatics snapshot contains no scheduled heats");
   }
 
   // Build ordered sessions: (date, morning/evening).
@@ -207,6 +210,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
   const clubNames = new Set<string>();
   const events: MeetEvent[] = [];
   const swims: SwimRecord[] = [];
+  const relays: RelayRecord[] = [];
   const orderInSession = new Map<number, number>();
 
   orderedGroups.forEach((group, eventIndex) => {
@@ -230,8 +234,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
       const daytime = normalizeClockTime(h.Time);
       let published = false;
 
-      for (const row of h.Results ?? []) {
-        const swimmer = upsertSwimmer(swimmersById, clubNames, row, meetYear);
+      for (const [index, row] of (h.Results ?? []).entries()) {
         const swimTime = parseWorldAquaticsTime(row.Time);
         const reactionTime = parseReactionTime(row.RT);
         const status = mapStatus(row.ScoringAbbr, swimTime);
@@ -251,6 +254,29 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
           places.push({ group: "Offene Wertung", place: row.Rank });
         }
 
+        if (group.relayCount > 1) {
+          const club = row.NAT?.trim() || "INT";
+          clubNames.add(club);
+          relays.push({
+            id: `wa-${heatId}-${index}`, eventId, club, name: row.NATName?.trim() || row.FullName?.trim() || null,
+            number: null, heatId, lane: typeof row.Lane === "number" ? row.Lane : null,
+            status, entryTime: null, swimTime, places,
+            legs: Array.from({ length: group.relayCount }, (_, leg) => {
+              const member = row.SubResults?.[leg];
+              const swimmer = member && (member.PersonId || member.GmsId || member.FullName || member.FirstName || member.LastName)
+                ? upsertSwimmer(swimmersById, clubNames, { ...member, NAT: member.NAT?.trim() || club }, meetYear)
+                : null;
+              return {
+                number: leg + 1, swimmerId: swimmer?.id ?? null,
+                stroke: relayLegStroke(group.stroke, leg + 1),
+                splitTime: parseWorldAquaticsTime(member?.SubResultTime),
+                reactionTime: parseReactionTime(member?.RT),
+              };
+            }),
+          });
+          continue;
+        }
+        const swimmer = upsertSwimmer(swimmersById, clubNames, row, meetYear);
         swims.push({
           swimmerId: swimmer.id,
           eventId,
@@ -282,6 +308,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
       gender: group.gender,
       stroke: group.stroke,
       distance: group.distance,
+      ...(group.relayCount > 1 ? { relayCount: group.relayCount } : {}),
       daytime: group.earliestTime,
       heats,
     });
@@ -302,6 +329,7 @@ export function convertWorldAquaticsMeet(snapshot: WorldAquaticsSnapshot): Meet 
     sessions,
     events,
     swims,
+    relays,
   };
 }
 
@@ -365,29 +393,27 @@ function titleCaseSurname(raw: string): string {
     .replace(/(^|[\s'-])(\p{L})/gu, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
 }
 
-function isRelayDiscipline(name: string): boolean {
-  return /\brelay\b|4x\d+/i.test(name);
-}
-
 function parseDiscipline(
   disciplineName: string,
-  genderHint?: string,
-): { gender: string; stroke: string; distance: number; germanName: string } | null {
-  const match = disciplineName.match(/^(Women|Men|Mixed)(?:'s)?\s+(\d+)m\s+(.+)$/i);
+): { gender: string; stroke: string; distance: number; relayCount: number; germanName: string } | null {
+  const match = disciplineName.match(/^(Women|Men|Mixed)(?:'s)?\s+(?:(\d+)\s*[x×]\s*)?(\d+)m\s+(.+)$/i);
   if (!match) return null;
 
-  const genderKey = (match[1] ?? genderHint ?? "").toLowerCase();
-  const distance = Number(match[2]);
-  const strokeKey = match[3]!.trim().toLowerCase();
+  const genderKey = match[1]!.toLowerCase();
+  const relayCount = Number(match[2] ?? 1);
+  const legDistance = Number(match[3]);
+  const distance = relayCount * legDistance;
+  const strokeKey = match[4]!.trim().toLowerCase().replace(/\s+relay$/, "");
   const genderInfo = GENDER_MAP[genderKey];
   const strokeInfo = STROKE_MAP[strokeKey];
-  if (!genderInfo || !strokeInfo || !Number.isFinite(distance) || distance <= 0) return null;
+  if (!genderInfo || !strokeInfo || relayCount < 1 || relayCount > 16 || legDistance < 1 || legDistance > 1_000_000) return null;
 
   return {
     gender: genderInfo.code,
     stroke: strokeInfo.code,
     distance,
-    germanName: `${distance}m ${strokeInfo.german} ${genderInfo.german}`,
+    relayCount,
+    germanName: `${relayCount > 1 ? `${relayCount}x` : ""}${legDistance}m ${strokeInfo.german} ${genderInfo.german}`,
   };
 }
 

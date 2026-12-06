@@ -202,7 +202,8 @@ private final class OverviewHeatCell: UITableViewCell {
     card.borderTint = running ? DS.Color.live.border : DS.Color.borderSubtle
     let status = DS.label("● \(stateName)", style: .caption1, weight: .semibold,
                            color: running ? DS.Color.live.ink : finished ? DS.Color.inkMuted : DS.Color.inkSecondary)
-    let lanes = heat["lanes"] as? [Fields] ?? []
+    let relay = heat["teams"] is [Fields]
+    let lanes = (heat["teams"] ?? heat["lanes"]) as? [Fields] ?? []
     let followedCount = lanes.filter { lane in let swimmer = lane["swimmer"] as? Fields ?? [:]; return lane["status"] as? String != "WDR" && isFollowed(swimmer) }.count
     let provisional = heat["resultStatus"] as? String == "provisional" ? [DS.badge("Vorläufig", tone: .amber)] : []
     let titleRow = DS.stack([title, DS.stack([status] + provisional + (followedCount > 0 ? [DS.badge("◈ \(followedCount)", tone: .blue, mono: true)] : []) + [UIView()], horizontal: true, spacing: 8)], spacing: 3)
@@ -215,7 +216,7 @@ private final class OverviewHeatCell: UITableViewCell {
       .joined(separator: ", ")
     accessibilityValue = lanes.map { lane in
       let swimmer = lane["swimmer"] as? Fields ?? [:]
-      let name = "\(swimmer["lastName"] ?? ""), \(swimmer["firstName"] ?? "")"
+      let name = relay ? DisplayFormat.relayName(lane) : "\(swimmer["lastName"] ?? ""), \(swimmer["firstName"] ?? "")"
       let code = lane["status"] as? String
       let ticks = lane[finished ? "swimTime" : "entryTime"] as? Int
       let time = DisplayFormat.statusDisplay(code) ?? DisplayFormat.time(ticks)
@@ -226,17 +227,17 @@ private final class OverviewHeatCell: UITableViewCell {
       return
     }
     if !large {
-      let labels = columns ? ["Bahn", "Name", "Jg.", "Verein", timeColumn] : ["Bahn", "Name · Verein", timeColumn]
+      let labels = relay ? ["Bahn", "Staffel", timeColumn] : columns ? ["Bahn", "Name", "Jg.", "Verein", timeColumn] : ["Bahn", "Name · Verein", timeColumn]
       let views = labels.enumerated().map { index, text in
         DS.label(text, style: .caption2, weight: .bold, color: .secondaryLabel, mono: index == 0)
       }
-      card.addArrangedSubview(line(views, columns: columns, vertical: 6))
+      card.addArrangedSubview(line(views, columns: columns && !relay, vertical: 6))
     }
     for lane in lanes {
       let swimmer = lane["swimmer"] as? Fields ?? [:]
       let code = lane["status"] as? String
-      let followed = code != "WDR" && isFollowed(swimmer)
-      let name = "\(swimmer["lastName"] ?? ""), \(swimmer["firstName"] ?? "")"
+      let followed = !relay && code != "WDR" && isFollowed(swimmer)
+      let name = relay ? DisplayFormat.relayName(lane) : "\(swimmer["lastName"] ?? ""), \(swimmer["firstName"] ?? "")"
       let year = swimmer["jahrgang"].flatMap { ($0 as? Int).map(String.init) }
       let club = lane["club"] as? String ?? ""
       let ticks = lane[finished ? "swimTime" : "entryTime"] as? Int
@@ -247,7 +248,9 @@ private final class OverviewHeatCell: UITableViewCell {
       let timeLabel = DS.label(large ? "\(timeColumn): \(time)" : time, style: .footnote, weight: finished ? .bold : .regular,
                                 color: code == nil ? (finished ? DS.Color.inkSecondary : DS.Color.inkPrimary) : DS.Color.danger.ink, mono: true)
       let row: UIStackView
-      if columns {
+      if relay {
+        row = large ? inset([laneLabel, nameLabel, timeLabel], vertical: 8) : line([laneLabel, nameLabel, timeLabel], columns: false, vertical: 7)
+      } else if columns {
         row = line([laneLabel, nameLabel, DS.label(year ?? "–", style: .caption1, color: .secondaryLabel, mono: true),
                     DS.label(club, style: .caption1, color: .secondaryLabel), timeLabel], columns: true, vertical: 7)
       } else {

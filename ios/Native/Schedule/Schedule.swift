@@ -33,7 +33,7 @@ func entryRank(_ m: Meet, _ s: SwimRecord) -> [String: Any]? {
 func awardsMedals(_ m: Meet, _ e: MeetEvent) -> Bool {
   if e.round != "PRE" && e.round != "SEM" { return true }
   return !m.events.contains {
-    $0.gender == e.gender && $0.stroke == e.stroke && $0.distance == e.distance && $0.round == "FIN"
+    $0.gender == e.gender && $0.stroke == e.stroke && $0.distance == e.distance && $0.relayCount == e.relayCount && $0.round == "FIN"
       && eventBefore(m, e, $0)
   }
 }

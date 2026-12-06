@@ -1,13 +1,13 @@
 import { XMLParser } from "fast-xml-parser";
 import { unzipSync } from "fflate";
-import type { Heat, Meet, MeetEvent, Place, Session, Split, Swimmer, SwimRecord } from "./model";
+import { relayLegStroke, type Heat, type Meet, type MeetEvent, type Place, type RelayRecord, type Session, type Split, type Swimmer, type SwimRecord } from "./model";
 import { convertWorldAquaticsMeet, isWorldAquaticsSnapshot } from "./worldAquatics";
 
 export type OpenMeetError = "not-a-lenex-meet";
 
 export type OpenMeetResult = { ok: true; meet: Meet } | { ok: false; error: OpenMeetError };
 
-const repeatedTags = ["MEET", "SESSION", "EVENT", "HEAT", "AGEGROUP", "RANKING", "CLUB", "ATHLETE", "ENTRY", "RESULT", "SPLIT"];
+const repeatedTags = ["MEET", "SESSION", "EVENT", "HEAT", "AGEGROUP", "RANKING", "CLUB", "ATHLETE", "ENTRY", "RESULT", "SPLIT", "RELAY", "RELAYPOSITION"];
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -47,6 +47,22 @@ interface LenexEvent {
 interface LenexClub {
   name: string;
   ATHLETES?: { ATHLETE: LenexAthlete[] };
+  RELAYS?: { RELAY: LenexRelay[] };
+}
+
+interface LenexRelay {
+  name?: string;
+  number?: string;
+  ENTRIES?: { ENTRY: LenexEntry[] };
+  RESULTS?: { RESULT: LenexResult[] };
+}
+
+interface LenexEntry {
+  eventid: string;
+  heatid?: string;
+  lane?: string;
+  entrytime?: string;
+  RELAYPOSITIONS?: { RELAYPOSITION: { number: string; athleteid?: string; reactiontime?: string }[] };
 }
 
 interface LenexAthlete {
@@ -55,15 +71,12 @@ interface LenexAthlete {
   lastname: string;
   birthdate?: string;
   license?: string;
-  ENTRIES?: { ENTRY: { eventid: string; entrytime?: string; heatid?: string; lane?: string }[] };
+  ENTRIES?: { ENTRY: LenexEntry[] };
   RESULTS?: { RESULT: LenexResult[] };
 }
 
-interface LenexResult {
+interface LenexResult extends LenexEntry {
   resultid: string;
-  eventid: string;
-  heatid?: string;
-  lane?: string;
   swimtime?: string;
   reactiontime?: string;
   status?: string;
@@ -88,7 +101,9 @@ function readMeet(bytes: Uint8Array): Meet {
 
   const sessions = lenexSessions.map(readSession);
   const days = sessions.map((session) => session.date).sort();
-  const events = lenexSessions.flatMap(readIndividualEvents);
+  const events = lenexSessions.flatMap(readEvents);
+  const individualEventIds = new Set(events.filter((event) => !event.relayCount).map((event) => event.id));
+  const relayEvents = new Map(events.filter((event) => event.relayCount).map((event) => [event.id, event]));
   const places = readPlaces(lenexSessions);
   const clubs: LenexClub[] = meet.CLUBS?.CLUB ?? [];
   const { swimmers, swimmerIdOf } = readSwimmers(clubs);
@@ -105,7 +120,8 @@ function readMeet(bytes: Uint8Array): Meet {
     swimmers,
     sessions,
     events,
-    swims: clubs.flatMap((club) => readSwims(club, swimmerIdOf, new Set(events.map((event) => event.id)), places)),
+    swims: clubs.flatMap((club) => readSwims(club, swimmerIdOf, individualEventIds, places)),
+    relays: clubs.flatMap((club, index) => readRelays(club, index, swimmerIdOf, relayEvents, places)),
   };
 }
 
@@ -113,9 +129,9 @@ function readSession(session: LenexSession): Session {
   return { number: Number(session.number), date: session.date, daytime: session.daytime ?? null };
 }
 
-function readIndividualEvents(session: LenexSession): MeetEvent[] {
+function readEvents(session: LenexSession): MeetEvent[] {
   return (session.EVENTS?.EVENT ?? [])
-    .filter((event) => Number(event.SWIMSTYLE.relaycount ?? 1) === 1)
+    .filter((event) => event.SWIMSTYLE)
     .map((event) => ({
       id: event.eventid,
       number: Number(event.number),
@@ -125,7 +141,8 @@ function readIndividualEvents(session: LenexSession): MeetEvent[] {
       round: event.round ?? "TIM",
       gender: event.gender ?? "",
       stroke: event.SWIMSTYLE.stroke,
-      distance: Number(event.SWIMSTYLE.distance),
+      distance: legDistance(event) * relayCount(event),
+      ...(relayCount(event) > 1 ? { relayCount: relayCount(event) } : {}),
       daytime: event.daytime ?? null,
       heats: (event.HEATS?.HEAT ?? []).map(
         (heat): Heat => ({ id: heat.heatid, number: Number(heat.number), daytime: heat.daytime ?? null }),
@@ -145,9 +162,21 @@ const genderNames: Record<string, string> = { F: "weiblich", M: "männlich", X: 
 
 /** For files whose events have no name, e.g. "200m Brust weiblich". */
 function fallbackEventName(event: LenexEvent): string {
-  const { distance, stroke } = event.SWIMSTYLE;
+  const { stroke } = event.SWIMSTYLE;
+  const distance = legDistance(event);
   const gender = event.gender ? genderNames[event.gender] : undefined;
-  return [`${distance}m`, strokeNames[stroke] ?? stroke, gender].filter(Boolean).join(" ");
+  const count = relayCount(event);
+  return [`${count > 1 ? `${count}x` : ""}${distance}m`, strokeNames[stroke] ?? stroke, gender].filter(Boolean).join(" ");
+}
+
+function relayCount(event: LenexEvent): number {
+  const count = Number(event.SWIMSTYLE.relaycount);
+  return Number.isInteger(count) && count > 1 && count <= 16 ? count : 1;
+}
+
+function legDistance(event: LenexEvent): number {
+  const distance = Number(event.SWIMSTYLE.distance);
+  return Number.isInteger(distance) ? Math.min(Math.max(distance, 0), 1_000_000) : 0;
 }
 
 /**
@@ -247,6 +276,58 @@ function readSwims(
     }
 
     return [...swims.values()].filter((swim) => individualEventIds.has(swim.eventId));
+  });
+}
+
+function readRelays(
+  club: LenexClub,
+  clubIndex: number,
+  swimmerIdOf: Map<string, string>,
+  events: Map<string, MeetEvent>,
+  places: Map<string, Place[]>,
+): RelayRecord[] {
+  return (club.RELAYS?.RELAY ?? []).flatMap((relay, index) => {
+    const entries = new Map((relay.ENTRIES?.ENTRY ?? []).map((entry) => [entry.eventid, entry]));
+    const results = new Map((relay.RESULTS?.RESULT ?? []).map((result) => [result.eventid, result]));
+    return [...new Set([...entries.keys(), ...results.keys()])].flatMap((eventId) => {
+      const event = events.get(eventId);
+      if (!event?.relayCount) return [];
+      const entry = entries.get(eventId);
+      const result = results.get(eventId);
+      const times = new Map<number, number>([[0, 0]]);
+      for (const split of result?.SPLITS?.SPLIT ?? []) {
+        const time = hundredths(split.swimtime);
+        if (time) times.set(Number(split.distance), time);
+      }
+      const swimTime = result?.swimtime ? hundredths(result.swimtime) : null;
+      if (swimTime) times.set(event.distance, swimTime);
+      const positions = result?.RELAYPOSITIONS?.RELAYPOSITION ?? entry?.RELAYPOSITIONS?.RELAYPOSITION ?? [];
+      const byNumber = new Map(positions.map((position) => [Number(position.number), position]));
+      const legDistance = event.distance / event.relayCount;
+      const legs = Array.from({ length: event.relayCount }, (_, leg) => {
+        const number = leg + 1;
+        const position = byNumber.get(number);
+        const start = times.get(leg * legDistance);
+        const finish = times.get(number * legDistance);
+        const reaction = position?.reactiontime ?? (number === 1 ? result?.reactiontime : undefined);
+        return {
+          number,
+          swimmerId: swimmerIdOf.get(position?.athleteid ?? "") ?? null,
+          stroke: relayLegStroke(event.stroke, number),
+          splitTime: start !== undefined && finish !== undefined && finish > start ? finish - start : null,
+          reactionTime: reaction ? reactionHundredths(reaction) : null,
+        };
+      });
+      const lane = result?.lane ?? entry?.lane;
+      return [{
+        id: `lenex-${clubIndex}-${index}`, eventId, club: club.name,
+        name: relay.name || null, number: relay.number ? Number(relay.number) : null,
+        heatId: result?.heatid ?? entry?.heatid ?? null,
+        lane: lane ? Number(lane) : null, status: result?.status ?? null,
+        entryTime: entry?.entrytime ? hundredths(entry.entrytime) : null, swimTime,
+        places: places.get(result?.resultid ?? "") ?? [], legs,
+      }];
+    });
   });
 }
 

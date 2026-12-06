@@ -1,4 +1,5 @@
 import { eventHeats, type EventHeat, type Meet, type MeetClock } from "../meet";
+import { relayTeamName, relayTeamTime } from "./RelayTeamRow";
 import { FollowedSwimmerMark, useIsFollowingSwimmer } from "./follows";
 import { EMPTY_TIME, formatDay, formatEventName, formatSwimTime, roundLabel, statusCode, statusLabel } from "./format";
 
@@ -71,7 +72,18 @@ function HeatSheetBlock({ heat, onOpen }: { heat: EventHeat; onOpen: () => void 
         <span className={`heat-state heat-state--${heat.state}`}>{heatStateLabels[heat.state]}</span>
       </div>
 
-      {heat.lanes.length === 0 ? (
+      {heat.teams && heat.teams.length > 0 ? (
+        <table className="pdf-table">
+          <thead><tr><th scope="col">Bahn</th><th scope="col">Staffel</th><th scope="col" className="pdf-table__time">{showResults ? "Ergebnis" : "Meldezeit"}</th></tr></thead>
+          <tbody>{heat.teams.map((team) => (
+            <tr key={team.id}>
+              <td className="mono">{team.lane ?? "–"}</td>
+              <td>{relayTeamName(team)}</td>
+              <td className="pdf-table__time mono">{relayTeamTime(team, showResults)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      ) : heat.lanes.length === 0 ? (
         <div className="heat-block__empty muted">Keine Bahnen belegt</div>
       ) : (
         <table className="pdf-table">

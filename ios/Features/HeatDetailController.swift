@@ -17,6 +17,7 @@ final class HeatDetailController: UITableViewController {
   private var projection: NSDictionary?
   private var lanes: [Fields] = []
   private var sorted: [Fields] = []
+  private var expandedTeams = Set<String>()
   private var finished = false
   private var medals = false
   private var graphVisible = false
@@ -95,7 +96,7 @@ final class HeatDetailController: UITableViewController {
     let heatState = heat["state"] as? String ?? "scheduled"
     finished = heatState == "finished"
     medals = event["awardsMedals"] as? Bool == true
-    lanes = heat["lanes"] as? [Fields] ?? []
+    lanes = (heat["teams"] ?? heat["lanes"]) as? [Fields] ?? []
     let round = event["round"] as? String ?? ""
     let roundName = DisplayFormat.roundName(round)
     let kicker = [roundName, "WK \(event["number"] ?? "–")", DisplayFormat.heatStateName(heatState)].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -163,6 +164,7 @@ final class HeatDetailController: UITableViewController {
       guard let self, let id else { return }
       UISelectionFeedbackGenerator().selectionChanged()
       heatID = id
+      expandedTeams.removeAll()
       refresh(force: true)
       tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
     }
@@ -190,15 +192,18 @@ final class HeatDetailController: UITableViewController {
     cell.contentView.subviews.forEach { $0.removeFromSuperview() }
     let swimmer = lane["swimmer"] as? Fields ?? [:]
     let number = "Bahn \(lane["lane"] ?? "–")"
-    let name = "\(swimmer["lastName"] ?? ""), \(swimmer["firstName"] ?? "")"
-    let followed = lane["status"] as? String != "WDR" && isFollowed(swimmer)
-    let identity = [swimmer["jahrgang"].flatMap { ($0 as? Int).map(String.init) }, lane["club"] as? String,
+    let teamID = lane["id"] as? String
+    let relay = teamID != nil
+    let expanded = teamID.map { expandedTeams.contains($0) } ?? false
+    let name = relay ? DisplayFormat.relayName(lane) : "\(swimmer["lastName"] ?? ""), \(swimmer["firstName"] ?? "")"
+    let followed = !relay && lane["status"] as? String != "WDR" && isFollowed(swimmer)
+    let identity = [swimmer["jahrgang"].flatMap { ($0 as? Int).map(String.init) }, (!relay || lane["name"] is String) ? lane["club"] as? String : nil,
                     followed ? "Gefolgt" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     let entry = DisplayFormat.time(lane["entryTime"] as? Int)
     let code = lane["status"] as? String
     let result = DisplayFormat.statusDisplay(code) ?? DisplayFormat.time(lane["swimTime"] as? Int)
-    var info: [UIView] = [DS.label(name, style: .subheadline, weight: .bold),
-                          DS.label(identity, style: .caption1, color: .secondaryLabel)]
+    var info: [UIView] = [DS.label(name, style: .subheadline, weight: .bold)]
+    if !identity.isEmpty { info.append(DS.label(identity, style: .caption1, color: .secondaryLabel)) }
     var facts: [String] = []
     if let rank = (lane["entryRank"] as? Fields)?["overall"] as? Fields {
       facts.append("Meldeliste \(rank["rank"] ?? "–")/\(rank["of"] ?? "–")")
@@ -220,10 +225,14 @@ final class HeatDetailController: UITableViewController {
       if let rt = lane["reactionTime"] as? Int { facts.append("RT \(DisplayFormat.seconds(rt))") }
     }
     if !facts.isEmpty { info.append(DS.label(facts.joined(separator: " · "), style: .caption2, color: .secondaryLabel)) }
+    let legDetails = expanded ? (lane["legs"] as? [Fields] ?? []).map(DisplayFormat.relayLeg) : []
+    for leg in legDetails { info.append(DS.label(leg, style: .caption1, color: .secondaryLabel)) }
     let main = DS.stack(info, spacing: 3)
     var times: [UIView] = []
     if finished || code != nil { times.append(DS.label(result, style: .subheadline, weight: .bold, color: code == nil ? DS.Color.inkPrimary : DS.Color.danger.ink, mono: true)) }
-    times.append(DS.label(entry, style: .caption1, color: .secondaryLabel, mono: true))
+    if !relay || (!finished && code == nil) {
+      times.append(DS.label(entry, style: .caption1, color: .secondaryLabel, mono: true))
+    }
     if finished, let delta = DisplayFormat.delta(lane["differenceFromEntryTime"] as? Int, status: code) {
       times.append(DS.label(delta.text, style: .caption2,
                             color: delta.isFaster ? DS.Color.positive.ink : delta.isSlower ? DS.Color.danger.ink : DS.Color.inkSecondary, mono: true))
@@ -251,18 +260,21 @@ final class HeatDetailController: UITableViewController {
       row.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 12),
       row.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -12),
     ])
-    let canOpen = canOpen(lane)
-    cell.accessoryType = canOpen ? .disclosureIndicator : .none
+    let canOpen = relay || canOpen(lane)
+    cell.accessoryView = relay ? UIImageView(image: UIImage(systemName: expanded ? "chevron.down" : "chevron.right")) : nil
+    cell.accessoryType = !relay && canOpen ? .disclosureIndicator : .none
+    cell.accessibilityHint = relay ? (expanded ? "Staffelbesetzung ausblenden" : "Staffelbesetzung anzeigen") : nil
     cell.selectionStyle = canOpen ? .default : .none
     cell.isAccessibilityElement = true
     cell.accessibilityTraits = canOpen ? .button : .staticText
     cell.accessibilityIdentifier = "heat-lane-\(lane["lane"] ?? "unknown")"
-    cell.accessibilityLabel = ([number, name, identity, "Meldezeit \(entry)"] + (finished || code != nil ? ["Ergebnis \(result)"] : []) + a11yPlaces + facts).joined(separator: ", ")
+    cell.accessibilityLabel = ([number, name, identity, "Meldezeit \(entry)"] + (finished || code != nil ? ["Ergebnis \(result)"] : []) + a11yPlaces + facts + legDetails).joined(separator: ", ")
     return cell
   }
   private func canOpen(_ lane: Fields) -> Bool { finished && (lane["swimTime"] is Int || lane["status"] is String) }
   override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-    let lane = sorted[indexPath.row], swimmer = lane["swimmer"] as? Fields ?? [:]
+    let lane = sorted[indexPath.row]
+    guard let swimmer = lane["swimmer"] as? Fields else { return nil }
     let swimmerID = swimmer["id"] as? String
     return UIContextMenuConfiguration(identifier: swimmerID as NSString?, previewProvider: { [weak self] in
       guard let self else { return nil }; return self.onPreviewProfile?(swimmer)
@@ -282,6 +294,11 @@ final class HeatDetailController: UITableViewController {
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
     let lane = sorted[indexPath.row]
+    if let id = lane["id"] as? String {
+      if !expandedTeams.insert(id).inserted { expandedTeams.remove(id) }
+      tableView.reloadRows(at: [indexPath], with: .automatic)
+      return
+    }
     if canOpen(lane), let id = (lane["swimmer"] as? Fields)?["id"] as? String { onSwim?(id) }
   }
 

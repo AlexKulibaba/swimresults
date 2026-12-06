@@ -20,27 +20,30 @@ private func phase(_ p: String?, _ h: String?) -> Int {
   if p.contains("heat") || p.contains("prelim") { return 0 }
   return 3
 }
-private func discipline(_ name: String, _ hint: String?) -> (String, String, Int, String)? {
-  guard
-    let r = name.range(
-      of: #"^(Women|Men|Mixed)(?:'s)?\s+(\d+)m?\s+(.+)$"#,
-      options: [.regularExpression, .caseInsensitive])
+private typealias Discipline = (gender: String, stroke: String, distance: Int, name: String, count: Int)
+private func discipline(_ name: String) -> Discipline? {
+  let pattern = #"^(Women|Men|Mixed)(?:'s)?\s+(?:(\d+)\s*[x×]\s*)?(\d+)m\s+(.+)$"#
+  guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+    let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name))
   else { return nil }
-  let pieces = String(name[r]).replacingOccurrences(of: "'s", with: "", options: .caseInsensitive)
-    .split(separator: " ", maxSplits: 2).map(String.init)
-  guard pieces.count == 3, pieces[1].last == "m", let distance = Int(pieces[1].dropLast()) else {
-    return nil
+  func part(_ index: Int) -> String {
+    Range(match.range(at: index), in: name).map { String(name[$0]) } ?? ""
   }
-  let gender = pieces[0].lowercased()
-  let stroke = pieces[2].trimmingCharacters(in: .whitespaces).lowercased()
+  let count = Int(part(2).isEmpty ? "1" : part(2)) ?? 0
+  let legDistance = Int(part(3)) ?? 0
+  let gender = part(1).lowercased()
+  let stroke = part(4).trimmingCharacters(in: .whitespaces).lowercased()
+    .replacingOccurrences(of: #"\s+relay$"#, with: "", options: .regularExpression)
   let genders = ["women": ("F", "weiblich"), "men": ("M", "männlich"), "mixed": ("X", "mixed")]
   let strokes = [
     "freestyle": ("FREE", "Freistil"), "backstroke": ("BACK", "Rücken"),
     "breaststroke": ("BREAST", "Brust"), "butterfly": ("FLY", "Schmetterling"),
     "medley": ("MEDLEY", "Lagen"), "individual medley": ("MEDLEY", "Lagen"),
   ]
-  guard let g = genders[gender], let s = strokes[stroke], distance > 0 else { return nil }
-  return (g.0, s.0, distance, "\(distance)m \(s.1) \(g.1)")
+  guard let g = genders[gender], let s = strokes[stroke], (1...16).contains(count),
+    (1...1_000_000).contains(legDistance) else { return nil }
+  let prefix = count > 1 ? "\(count)x" : ""
+  return (g.0, s.0, count * legDistance, "\(prefix)\(legDistance)m \(s.1) \(g.1)", count)
 }
 private func waTime(_ raw: String?) -> Int? {
   guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
@@ -133,7 +136,7 @@ func parseAquatics(_ data: Data) throws -> Meet {
   typealias Row = [String: Any]
   struct Group {
     var name: String
-    var style: (String, String, Int, String)
+    var style: Discipline
     var slot: String
     var time: String
     var round: String
@@ -141,7 +144,7 @@ func parseAquatics(_ data: Data) throws -> Meet {
   }
   var groups = [String: Group]()
   for event in rawEvents {
-    guard let name = event["DisciplineName"] as? String, let style = discipline(name, nil),
+    guard let name = event["DisciplineName"] as? String, let style = discipline(name),
       let disciplineID = event["Id"] as? String
     else { continue }
     for heat in event["Heats"] as? [Row] ?? [] {
@@ -173,10 +176,23 @@ func parseAquatics(_ data: Data) throws -> Meet {
   }
   var events = [MeetEvent]()
   var swims = [SwimRecord]()
+  var relays = [RelayRecord]()
   var swimmers = [Swimmer]()
   var index = [String: Int]()
   var clubs = Set<String>()
   var orders = [Int: Int]()
+  func upsert(_ row: Row, _ club: String) -> String {
+    clubs.insert(club)
+    let person = (row["PersonId"] as? String)?.nilIfEmpty ?? (row["GmsId"] as? String)?.nilIfEmpty
+      ?? "\(club):\(row["FullName"] ?? "unknown")"
+    if let j = index[person] {
+      if !swimmers[j].clubs.contains(club) { swimmers[j].clubs.append(club) }
+    } else {
+      index[person] = swimmers.count
+      swimmers.append(makeSwimmer(person, row, club, year))
+    }
+    return person
+  }
   for (key, g) in groups.sorted(by: {
     ($0.value.slot, $0.value.time, $0.value.name, $0.key) < (
       $1.value.slot, $1.value.time, $1.value.name, $1.key
@@ -196,24 +212,39 @@ func parseAquatics(_ data: Data) throws -> Meet {
       let number = n == 0 ? i + 1 : n
       let heat = id + "-h\(number)"
       var published = false
-      for row in h["Results"] as? [Row] ?? [] {
+      for (rowIndex, row) in (h["Results"] as? [Row] ?? []).enumerated() {
         let club =
           (row["NAT"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
           ?? "INT"
         clubs.insert(club)
-        let person =
-          (row["PersonId"] as? String)?.nilIfEmpty ?? (row["GmsId"] as? String)?.nilIfEmpty
-          ?? "\(club):\(row["FullName"] ?? "unknown")"
-        if let j = index[person] {
-          if !swimmers[j].clubs.contains(club) { swimmers[j].clubs.append(club) }
-        } else {
-          index[person] = swimmers.count
-          swimmers.append(makeSwimmer(person, row, club, year))
-        }
         let time = waTime(row["Time"] as? String)
         let rowStatus = status(row["ScoringAbbr"] as? String, time)
         if time != nil || (rowStatus != nil && rowStatus != "WDR") { published = true }
         let rank = row["Rank"] as? Int ?? 0
+        let places = rank > 0 ? [Place(group: "Offene Wertung", place: rank)] : []
+        if g.style.count > 1 {
+          let members = row["SubResults"] as? [Row] ?? []
+          let legs = (1...g.style.count).map { number in
+            let member = number <= members.count ? members[number - 1] : [:]
+            let known = ["PersonId", "GmsId", "FullName", "FirstName", "LastName"].contains {
+              (member[$0] as? String)?.isEmpty == false
+            }
+            let nation = (member["NAT"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? club
+            return RelayLeg(
+              number: number, swimmerId: known ? upsert(member, nation) : nil,
+              stroke: relayLegStroke(g.style.stroke, number),
+              splitTime: waTime(member["SubResultTime"] as? String), reactionTime: reaction(member["RT"] as? String))
+          }
+          let name = ["NATName", "FullName"].compactMap {
+            (row[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+          }.first
+          relays.append(RelayRecord(
+            id: "wa-\(heat)-\(rowIndex)", eventId: id, club: club, name: name, number: nil,
+            heatId: heat, lane: row["Lane"] as? Int, status: rowStatus, entryTime: nil,
+            swimTime: time, places: places, legs: legs))
+          continue
+        }
+        let person = upsert(row, club)
         let splits = (row["Splits"] as? [Row] ?? []).compactMap { s -> Split? in
           guard let d = splitDistance(s["Distance"] as? String),
             let t = waTime(s["Time"] as? String)
@@ -225,7 +256,7 @@ func parseAquatics(_ data: Data) throws -> Meet {
             swimmerId: person, eventId: id, club: club, heatId: heat, lane: row["Lane"] as? Int,
             status: rowStatus, entryTime: nil, swimTime: time,
             reactionTime: reaction(row["RT"] as? String), splits: splits,
-            places: rank > 0 ? [Place(group: "Offene Wertung", place: rank)] : []))
+            places: places))
       }
       // Official once World Aquatics marks it so; provisional while published results await that.
       let resultStatus =
@@ -238,8 +269,8 @@ func parseAquatics(_ data: Data) throws -> Meet {
     events.append(
       MeetEvent(
         id: id, number: events.count + 1, order: orders[session]!, session: session,
-        name: g.style.3, round: g.round, gender: g.style.0, stroke: g.style.1, distance: g.style.2,
-        daytime: g.time, heats: heats))
+        name: g.style.name, round: g.round, gender: g.style.gender, stroke: g.style.stroke, distance: g.style.distance,
+        daytime: g.time, heats: heats, relayCount: g.style.count > 1 ? g.style.count : nil))
   }
   let summary = MeetSummary(
     name: (competition["OfficialName"] as? String)?.nilIfEmpty ?? competition["Name"] as? String
@@ -248,5 +279,5 @@ func parseAquatics(_ data: Data) throws -> Meet {
       ?? "", course: course, firstDay: sessions.first!.date, lastDay: sessions.last!.date)
   return Meet(
     summary: summary, clubs: clubs.sorted().map { Club(name: $0) }, swimmers: swimmers,
-    sessions: sessions, events: events, swims: swims)
+    sessions: sessions, events: events, swims: swims, relays: relays)
 }

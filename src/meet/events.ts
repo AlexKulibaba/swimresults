@@ -124,7 +124,7 @@ export function sessionHeatStates(meet: Meet, sessionNumber: number, clock: Meet
  */
 export function eventsBySession(meet: Meet, clock: MeetClock): SessionEvents[] {
   const heatsWithResults = new Set<string>();
-  for (const swim of meet.swims) {
+  for (const swim of [...meet.swims, ...(meet.relays ?? [])]) {
     // Withdrawals can be known before the race and don't imply results were published.
     if (swim.heatId && (swim.swimTime !== null || (swim.status !== null && swim.status !== "WDR"))) {
       heatsWithResults.add(swim.heatId);

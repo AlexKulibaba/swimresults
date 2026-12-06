@@ -25,12 +25,12 @@ One start of an event; an event has one or more heats, e.g. "Lauf 4 von 6".
 _Avoid_: Race, run
 
 **Lane** _(Bahn)_:
-The lane a swimmer is assigned in a heat.
+The lane a swimmer or relay team is assigned in a heat.
 
 ## Swimmers
 
 **Swimmer** _(Schwimmer/in, Aktive/r)_:
-A person entered in the meet as an individual competitor. Entries with the same license for several clubs are one swimmer.
+A person entered in the meet individually or as part of a relay team. Entries with the same license for several clubs are one swimmer.
 _Avoid_: Athlete (except when quoting LENEX), competitor, participant
 
 **Club** _(Verein)_:
@@ -62,6 +62,12 @@ _Avoid_: Seed, expected place
 **Swim**:
 One swimmer's appearance in one event: time, place, status, reaction time and splits.
 _Avoid_: Race (for an individual swim), result, start
+
+**Relay team** _(Staffel)_:
+A club or nation's entry in a relay event, with one result for the whole team and an ordered lineup of swimmers.
+
+**Relay leg** _(Staffelabschnitt)_:
+One swimmer's part of a relay. Its leg split is the duration of that leg, not the team's elapsed time at the changeover.
 
 **Split** _(Zwischenzeit)_:
 The cumulative time at a measured distance within a swim, e.g. 27.10 at 50 m.

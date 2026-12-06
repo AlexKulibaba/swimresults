@@ -1,6 +1,6 @@
 import { entryRank, type EntryRank } from "./entryRanks";
 import { sessionHeatStates, type HeatState } from "./events";
-import type { HeatResultStatus, Meet, Place, Round, Swimmer, SwimRecord, SwimStatus } from "./model";
+import type { HeatResultStatus, Meet, Place, RelayLeg, RelayRecord, Round, Swimmer, SwimRecord, SwimStatus } from "./model";
 import { awardsMedals, eventIsOver } from "./rounds";
 import type { MeetClock } from "./schedule";
 import { splitSegments, type SplitSegment } from "./swimDetail";
@@ -22,6 +22,10 @@ export interface HeatLane {
   splits: SplitSegment[];
 }
 
+export interface HeatTeam extends Omit<RelayRecord, "eventId" | "heatId" | "legs"> {
+  legs: (Omit<RelayLeg, "swimmerId"> & { swimmer: Swimmer | null })[];
+}
+
 export interface EventHeat {
   id: string;
   number: number;
@@ -31,6 +35,7 @@ export interface EventHeat {
   /** Live timing only: whether the published results are still provisional. */
   resultStatus: HeatResultStatus | null;
   lanes: HeatLane[];
+  teams?: HeatTeam[];
 }
 
 export interface EventHeats {
@@ -70,6 +75,7 @@ export function eventHeats(meet: Meet, eventId: string, clock: MeetClock): Event
     swimsByHeatId.set(swim.heatId, [...(swimsByHeatId.get(swim.heatId) ?? []), swim]);
   }
 
+  const relays = (meet.relays ?? []).filter((team) => team.eventId === event.id);
   const sortedHeats = [...event.heats].sort((a, b) => a.number - b.number);
   const heatCount = sortedHeats.length;
   const over = eventIsOver(meet, event, clock);
@@ -110,6 +116,20 @@ export function eventHeats(meet: Meet, eventId: string, clock: MeetClock): Event
       })
       .sort((a, b) => (a.lane ?? Number.MAX_SAFE_INTEGER) - (b.lane ?? Number.MAX_SAFE_INTEGER));
 
+    const teams = relays.filter((team) => team.heatId === heat.id)
+      .sort((a, b) => (a.lane ?? Infinity) - (b.lane ?? Infinity))
+      .map(({ id, lane, club, name, number, entryTime, swimTime, status, places, legs }): HeatTeam => ({
+        id, lane, club, name, number, entryTime,
+        swimTime: finished ? swimTime : null,
+        status: finished || status === "WDR" ? status : null,
+        places: finished && status === null && over ? places : [],
+        legs: legs.map(({ swimmerId, number, stroke, splitTime, reactionTime }) => ({
+          number, stroke, swimmer: swimmerId ? swimmersById.get(swimmerId) ?? null : null,
+          splitTime: finished ? splitTime : null,
+          reactionTime: finished ? reactionTime : null,
+        })),
+      }));
+
     return {
       id: heat.id,
       number: heat.number,
@@ -118,6 +138,7 @@ export function eventHeats(meet: Meet, eventId: string, clock: MeetClock): Event
       state,
       resultStatus: heat.resultStatus ?? null,
       lanes,
+      ...(event.relayCount ? { teams } : {}),
     };
   });
 

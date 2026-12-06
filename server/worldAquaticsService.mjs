@@ -71,10 +71,6 @@ async function fetchJson(url) {
   return res.json();
 }
 
-function isRelayDiscipline(name) {
-  return /\brelay\b|4x\d+/i.test(name ?? "");
-}
-
 function isCompetitionLiveWindow(competition) {
   if (competition?.IsLive === true) {
     // Also verify date window (World Aquatics occasionally leaves IsLive=true on old meets).
@@ -190,7 +186,7 @@ export async function getWorldAquaticsSnapshot(competitionId, { forceRefresh = f
 async function refreshCompetition(competitionId, previous) {
   const competition = await fetchJson(`${upstreamBase()}/competitions/${competitionId}/events`);
   const swimming = (competition.Sports ?? []).find((s) => s.Code === "SW");
-  const disciplines = (swimming?.DisciplineList ?? []).filter((d) => !isRelayDiscipline(d.DisciplineName));
+  const disciplines = swimming?.DisciplineList ?? [];
   const disciplineOrder = disciplines.map((d) => d.Id);
 
   const isLive = isCompetitionLiveWindow(competition);

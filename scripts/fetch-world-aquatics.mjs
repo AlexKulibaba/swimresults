@@ -35,9 +35,9 @@ async function main() {
   console.log(`Fetching World Aquatics competition ${competitionId} …`);
   const competition = await fetchJson(`${API_BASE}/competitions/${competitionId}/events`);
   const swimming = (competition.Sports ?? []).find((s) => s.Code === "SW");
-  const disciplines = (swimming?.DisciplineList ?? []).filter((d) => !/\brelay\b|4x\d+/i.test(d.DisciplineName));
+  const disciplines = swimming?.DisciplineList ?? [];
 
-  console.log(`${competition.Name}: ${disciplines.length} individual events`);
+  console.log(`${competition.Name}: ${disciplines.length} swimming disciplines`);
 
   // Fetch discipline event details in small concurrent batches so we stay polite to the API.
   const BATCH_SIZE = 6;

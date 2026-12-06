@@ -28,6 +28,7 @@ struct MeetEvent: Codable {
   var distance: Int
   var daytime: String?
   var heats: [Heat]
+  var relayCount: Int? = nil
 }
 struct Split: Codable { var distance, time: Int }
 struct Place: Codable {
@@ -43,6 +44,27 @@ struct SwimRecord: Codable {
   var splits: [Split]
   var places: [Place]
 }
+struct RelayLeg: Codable {
+  var number: Int
+  var swimmerId: String?
+  var stroke: String
+  var splitTime, reactionTime: Int?
+}
+struct RelayRecord: Codable {
+  var id, eventId, club: String
+  var name: String?
+  var number: Int?
+  var heatId: String?
+  var lane: Int?
+  var status: String?
+  var entryTime, swimTime: Int?
+  var places: [Place]
+  var legs: [RelayLeg]
+}
+func relayLegStroke(_ stroke: String, _ number: Int) -> String {
+  let medley = ["BACK", "BREAST", "FLY", "FREE"]
+  return stroke == "MEDLEY" && (1...medley.count).contains(number) ? medley[number - 1] : stroke
+}
 struct Meet: Codable {
   var summary: MeetSummary
   var clubs: [Club]
@@ -50,6 +72,7 @@ struct Meet: Codable {
   var sessions: [Session]
   var events: [MeetEvent]
   var swims: [SwimRecord]
+  var relays: [RelayRecord]? = nil
 }
 func fields<T: Encodable>(_ value: T) -> [String: Any] {
   (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(value))) as? [String: Any] ?? [:]

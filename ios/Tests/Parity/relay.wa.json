@@ -1,0 +1,26 @@
+{
+  "format": "world-aquatics-v1",
+  "competitionId": 1,
+  "competition": { "Name": "Relay test (25m)", "From": "2026-12-01" },
+  "events": [{
+    "Id": "relay",
+    "DisciplineName": "Mixed 4x50m Medley Relay",
+    "Heats": [{
+      "Name": "Heats", "UnitCode": "01", "PhaseName": "Heats",
+      "Date": "2026-12-01", "Time": "10:00:00",
+      "Results": [{ "NAT": "GER", "Lane": 4, "SubResults": [{ "PersonId": "p1", "FullName": "MUSTER Kim" }] }]
+    }, {
+      "Name": "Final", "UnitCode": "01", "PhaseName": "Finals",
+      "Date": "2026-12-01", "Time": "18:00:00", "ResultStatus": "OFFICIAL",
+      "Results": [{
+        "NAT": "GER", "NATName": "Germany", "Lane": 4, "Time": "1:55.90", "Rank": 1,
+        "SubResults": [
+          { "PersonId": "p1", "FullName": "MUSTER Kim", "Time": "30.15", "SubResultTime": "30.15", "RT": "0.60" },
+          { "PersonId": "p2", "FullName": "BEISPIEL Sam", "Time": "1:03.30", "SubResultTime": "33.15", "RT": "-0.02" },
+          { "PersonId": "p3", "FullName": "BEISPIEL Alex", "Time": "1:31.05", "SubResultTime": "27.75" },
+          { "PersonId": "p4", "FullName": "MUSTER Mika", "Time": "1:55.90", "SubResultTime": "24.85" }
+        ]
+      }, { "NAT": "AUT", "Lane": 5, "ScoringAbbr": "DQ" }]
+    }]
+  }]
+}

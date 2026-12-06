@@ -46,7 +46,8 @@ function sameStyle(meet: Meet, event: MeetEvent): MeetEvent[] {
   return meet.events
     .filter(
       (candidate) =>
-        candidate.gender === event.gender && candidate.stroke === event.stroke && candidate.distance === event.distance,
+        candidate.gender === event.gender && candidate.stroke === event.stroke && candidate.distance === event.distance &&
+        candidate.relayCount === event.relayCount,
     )
     .sort((a, b) => startKey(meet, a).localeCompare(startKey(meet, b)));
 }
